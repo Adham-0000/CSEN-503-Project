@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CSEN 503 Chat Test Client</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 640px; margin: 16px auto; padding: 0 12px; }
+    .row { display: flex; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+    input, select, button { padding: 8px; font-size: 14px; }
+    input { flex: 1; min-width: 120px; }
+    #log { border: 1px solid #ccc; height: 280px; overflow-y: auto; padding: 8px; background: #fafafa; }
+    .msg { margin-bottom: 6px; padding: 6px; border-radius: 4px; background: #fff; border: 1px solid #e5e5e5; }
+    .meta { font-size: 11px; color: #666; }
+  </style>
+</head>
+<body>
+  <h3>Chat Core Verification Client</h3>
+
+  <div class="row">
+    <input id="userIdInput" placeholder="Your userId (e.g. phone1)" />
+    <select id="protocolSelect">
+      <option value="json">json</option>
+      <option value="pipe">pipe</option>
+    </select>
+    <button id="connectBtn">Connect</button>
+    <button id="disconnectBtn">Disconnect</button>
+  </div>
+
+  <div class="row">
+    <input id="toUserInput" placeholder="Recipient userId (e.g. phone2)" />
+    <input id="msgInput" placeholder="Type message..." />
+    <button id="sendBtn">Send</button>
+  </div>
+
+  <div class="row">
+    <button id="metricsBtn">Refresh Metrics</button>
+    <span id="statusText">Disconnected</span>
+  </div>
+
+  <pre id="metricsBox" style="background:#f0f0f0;padding:8px;font-size:12px;">No metrics loaded yet.</pre>
+  <div id="log"></div>
+
+  <script>
+    let ws = null;
+    const seenIds = new Set();
+
+    const userIdInput = document.getElementById('userIdInput');
+    const protocolSelect = document.getElementById('protocolSelect');
+    const connectBtn = document.getElementById('connectBtn');
+    const disconnectBtn = document.getElementById('disconnectBtn');
+    const toUserInput = document.getElementById('toUserInput');
+    const msgInput = document.getElementById('msgInput');
+    const sendBtn = document.getElementById('sendBtn');
+    const metricsBtn = document.getElementById('metricsBtn');
+    const statusText = document.getElementById('statusText');
+    const metricsBox = document.getElementById('metricsBox');
+    const logBox = document.getElementById('log');
+
+    function makeId() {
+      if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return crypto.randomUUID();
+      }
+      return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    }
+
+    function appendLog(title, body, sub = '') {
+      const div = document.createElement('div');
+      div.className = 'msg';
+      div.innerHTML = `<strong>${title}</strong>: ${body}${sub ? `<div class="meta">${sub}</div>` : ''}`;
+      logBox.appendChild(div);
+      logBox.scrollTop = logBox.scrollHeight;
+    }
+
+    function encodeClientMessage(envelope, proto) {
+      if (proto === 'pipe') {
+        const enc = (v) => encodeURIComponent(String(v ?? ''));
+        return [
+          'MSG',
+          enc(envelope.type || 'msg'),
+          enc(envelope.id || ''),
+          enc(envelope.from || ''),
+          enc(envelope.to || ''),
+          enc(envelope.room || ''),
+          enc(String(envelope.ts || Date.now())),
+          enc(envelope.body || '')
+        ].join('|');
+      }
+      return JSON.stringify(envelope);
+    }
+
+    function parseIncoming(raw) {
+      const text = String(raw).trim();
+      if (text.startsWith('MSG|')) {
+        const parts = text.split('|');
+        const dec = (v) => {
+          try { return decodeURIComponent(v || ''); } catch { return v || ''; }
+        };
+        return {
+          type: dec(parts[1]),
+          id: dec(parts[2]),
+          from: dec(parts[3]),
+          to: dec(parts[4]),
+          room: dec(parts[5]),
+          ts: Number(dec(parts[6])),
+          body: dec(parts.slice(7).join('|'))
+        };
+      }
+      return JSON.parse(text);
+    }
+
+    connectBtn.addEventListener('click', () => {
+      const userId = userIdInput.value.trim();
+      if (!userId) return alert('Enter a userId first');
+      if (ws && ws.readyState === WebSocket.OPEN) ws.close();
+
+      const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${wsProto}//${location.host}`);
+
+      ws.addEventListener('open', () => {
+        statusText.textContent = `Connected (${userId})`;
+        const authEnv = {
+          type: 'auth',
+          id: makeId(),
+          from: userId,
+          ts: Date.now(),
+          body: userId,
+          meta: { protocol: protocolSelect.value }
+        };
+        ws.send(encodeClientMessage(authEnv, protocolSelect.value));
+      });
+
+      ws.addEventListener('message', (event) => {
+        const env = parseIncoming(event.data);
+        if (env.id && seenIds.has(env.id)) return;
+        if (env.id) seenIds.add(env.id);
+        appendLog(`${env.type} from ${env.from || 'server'}`, env.body, `id=${env.id || 'n/a'} ts=${env.ts || ''}`);
+      });
+
+      ws.addEventListener('close', () => {
+        statusText.textContent = 'Disconnected';
+        appendLog('system', 'Socket closed');
+      });
+
+      ws.addEventListener('error', () => {
+        statusText.textContent = 'Socket error';
+      });
+    });
+
+    disconnectBtn.addEventListener('click', () => {
+      if (ws) ws.close();
+    });
+
+    sendBtn.addEventListener('click', () => {
+      if (!ws || ws.readyState !== WebSocket.OPEN) return alert('Not connected');
+      const from = userIdInput.value.trim();
+      const to = toUserInput.value.trim();
+      const body = msgInput.value.trim();
+      if (!to || !body) return;
+
+      const proto = protocolSelect.value;
+      const env = {
+        type: 'msg',
+        id: makeId(),
+        from,
+        to,
+        ts: Date.now(),
+        body
+      };
+      ws.send(encodeClientMessage(env, proto));
+      appendLog(`sent (${proto}) to ${to}`, body, `id=${env.id}`);
+      msgInput.value = '';
+    });
+
+    metricsBtn.addEventListener('click', async () => {
+      const res = await fetch('/metrics');
+      const data = await res.json();
+      metricsBox.textContent = JSON.stringify(data, null, 2);
+    });
+  </script>
+</body>
+</html>
