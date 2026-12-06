@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f766e" />
+  <title>CSEN 503 Chat</title>
+  <!--
+    Member 3 - Mobile chat UI.
+    Talks to the server over one WebSocket using the shared protocol library
+    (/protocol-client.js, written by Member 2). Features:
+      * one separate chat log per contact, saved in localStorage (survives refresh)
+      * connection indicator + automatic reconnect with back-off
+      * outbox: unsent messages are re-sent after reconnect (same id -> server de-duplicates)
+      * every incoming id is checked against the saved log (no duplicates on screen)
+      * heartbeat ping to detect dead connections (phones that sleep / change Wi-Fi)
+  -->
+  <style>
+    :root {
+      --bg: #f1f5f4; --surface: #ffffff; --text: #14201e; --muted: #6b7b78;
+      --border: #dde5e3; --accent: #0f766e; --accent-text: #ffffff;
+      --mine: #d6f3ec; --theirs: #ffffff; --danger: #dc2626; --ok: #16a34a; --warn: #d97706;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0e1514; --surface: #16201f; --text: #e8f0ee; --muted: #8fa19d;
+        --border: #25332f; --accent: #14b8a6; --accent-text: #04201c;
+        --mine: #0f3d37; --theirs: #1b2926;
+      }
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text); font-size: 16px;
+    }
+    #app { height: 100%; max-width: 640px; margin: 0 auto; position: relative; background: var(--bg); }
+    .screen {
+      display: none; flex-direction: column; height: 100%; height: 100dvh;
+      padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    .screen.active { display: flex; }
+    button, input, select { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+
+    /* ----- top bars ----- */
+    .bar {
+      display: flex; align-items: center; gap: 10px; padding: 12px 14px;
+      background: var(--accent); color: var(--accent-text);
+    }
+    .bar h1 { font-size: 18px; margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .bar small { display: block; font-size: 12px; font-weight: 400; opacity: .85; }
+    .icon-btn { background: transparent; border: 0; color: inherit; font-size: 20px; padding: 4px 8px; border-radius: 8px; }
+
+    /* connection pill */
+    .status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 3px 10px; border-radius: 999px; background: rgba(0,0,0,.18); }
+    .status .dot { width: 8px; height: 8px; border-radius: 50%; background: #9ca3af; }
+    .status.online .dot { background: #4ade80; }
+    .status.connecting .dot { background: #fbbf24; animation: pulse 1s infinite; }
+    .status.offline .dot { background: #f87171; }
+    @keyframes pulse { 50% { opacity: .3; } }
+
+    /* ----- login ----- */
+    #login { justify-content: center; padding: 24px; gap: 14px; }
+    #login h1 { margin: 0; font-size: 26px; }
+    #login p { margin: 0; color: var(--muted); }
+    .field { display: flex; flex-direction: column; gap: 6px; }
+    .field label { font-size: 13px; color: var(--muted); }
+    .input {
+      width: 100%; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border);
+      background: var(--surface); outline: none;
+    }
+    .input:focus { border-color: var(--accent); }
+    .primary { background: var(--accent); color: var(--accent-text); border: 0; padding: 13px 16px; border-radius: 12px; font-weight: 600; }
+    .error-text { color: var(--danger); font-size: 14px; min-height: 18px; }
+
+    /* ----- chat list ----- */
+    .newchat { display: flex; gap: 8px; padding: 10px 12px; background: var(--surface); border-bottom: 1px solid var(--border); }
+    .newchat .input { padding: 10px 12px; }
+    .newchat .primary { padding: 10px 14px; }
+    .online-row { padding: 8px 12px; font-size: 13px; color: var(--muted); border-bottom: 1px solid var(--border); background: var(--surface); }
+    .chip { display: inline-block; margin: 4px 6px 0 0; padding: 4px 10px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); color: var(--text); font-size: 13px; }
+    .chip::before { content: "● "; color: var(--ok); }
+    #contacts { flex: 1; overflow-y: auto; margin: 0; padding: 0; list-style: none; }
+    #contacts li { display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--border); background: var(--surface); cursor: pointer; }
+    .avatar { width: 42px; height: 42px; border-radius: 50%; background: var(--accent); color: var(--accent-text); display: grid; place-items: center; font-weight: 700; flex: none; position: relative; }
+    .avatar.on::after { content: ""; position: absolute; right: -1px; bottom: -1px; width: 12px; height: 12px; border-radius: 50%; background: var(--ok); border: 2px solid var(--surface); }
+    .c-main { flex: 1; min-width: 0; }
+    .c-name { font-weight: 600; }
+    .c-last { color: var(--muted); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .c-side { text-align: right; font-size: 12px; color: var(--muted); }
+    .badge { display: inline-block; min-width: 20px; padding: 2px 6px; margin-top: 4px; border-radius: 999px; background: var(--accent); color: var(--accent-text); font-weight: 700; text-align: center; }
+    .empty { padding: 28px 20px; text-align: center; color: var(--muted); }
+    .settings { padding: 10px 12px; display: flex; gap: 10px; align-items: center; background: var(--surface); border-top: 1px solid var(--border); font-size: 14px; }
+    .settings select { padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); }
+
+    /* ----- conversation ----- */
+    #messages { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+    .bubble { max-width: 80%; padding: 8px 12px; border-radius: 16px; background: var(--theirs); border: 1px solid var(--border); align-self: flex-start; overflow-wrap: anywhere; white-space: pre-wrap; }
+    .bubble.mine { align-self: flex-end; background: var(--mine); border-color: transparent; }
+    .meta { display: flex; justify-content: flex-end; gap: 6px; font-size: 11px; color: var(--muted); margin-top: 2px; }
+    .tick.delivered { color: var(--accent); }
+    .composer { display: flex; gap: 8px; padding: 10px 12px; background: var(--surface); border-top: 1px solid var(--border); }
+    .composer .input { border-radius: 22px; }
+    .send { width: 46px; height: 46px; border-radius: 50%; border: 0; background: var(--accent); color: var(--accent-text); font-size: 18px; flex: none; }
+    .banner { display: none; padding: 6px 12px; text-align: center; font-size: 13px; background: var(--warn); color: #fff; }
+    .banner.show { display: block; }
+
+    #toast { position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%); background: #111827; color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .2s; max-width: 90%; z-index: 20; }
+    #toast.show { opacity: .95; }
+  </style>
+</head>
+<body>
+<div id="app">
+
+  <!-- Screen 1: pick a username -->
+  <section id="login" class="screen active">
+    <h1>CSEN 503 Chat</h1>
+    <p>Pick a username. Use the same one next time to get your old chats back.</p>
+    <div class="field">
+      <label for="username">Username (letters, numbers, - _ .)</label>
+      <input id="username" class="input" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="32" placeholder="e.g. phone1" />
+    </div>
+    <div class="field">
+      <label for="loginProto">Wire protocol</label>
+      <select id="loginProto" class="input">
+        <option value="json">Protocol 1 - JSON</option>
+        <option value="pipe">Protocol 2 - Pipe-delimited</option>
+        <option value="binary">Protocol 3 - Binary + CRC-32</option>
+      </select>
+    </div>
+    <div id="loginError" class="error-text"></div>
+    <button id="loginBtn" class="primary">Join chat</button>
+  </section>
+
+  <!-- Screen 2: list of chats -->
+  <section id="list" class="screen">
+    <div class="bar">
+      <h1 id="meName">me<small id="meProto"></small></h1>
+      <span id="status" class="status offline"><span class="dot"></span><span id="statusText">Offline</span></span>
+      <button id="logoutBtn" class="icon-btn" title="Log out" aria-label="Log out">&#x23FB;</button>
+    </div>
+    <div class="newchat">
+      <input id="newPeer" class="input" placeholder="Start chat with username" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="32" />
+      <button id="newPeerBtn" class="primary">Chat</button>
+    </div>
+    <div class="online-row" id="onlineRow">Online now: nobody else yet</div>
+    <ul id="contacts"></ul>
+    <div class="settings">
+      <label for="protoSelect">Protocol:</label>
+      <select id="protoSelect">
+        <option value="json">JSON</option>
+        <option value="pipe">Pipe</option>
+        <option value="binary">Binary</option>
+      </select>
+      <span id="rtt" style="margin-left:auto;color:var(--muted)"></span>
+    </div>
+  </section>
+
+  <!-- Screen 3: one conversation -->
+  <section id="chat" class="screen">
+    <div class="bar">
+      <button id="backBtn" class="icon-btn" aria-label="Back">&#x2190;</button>
+      <h1 id="peerName">peer<small id="peerState"></small></h1>
+      <span id="status2" class="status offline"><span class="dot"></span><span id="statusText2">Offline</span></span>
+    </div>
+    <div id="banner" class="banner">Offline - messages will be sent when you reconnect</div>
+    <div id="messages"></div>
+    <div class="composer">
+      <input id="msgInput" class="input" placeholder="Message" autocomplete="off" maxlength="2000" />
+      <button id="sendBtn" class="send" aria-label="Send">&#x27A4;</button>
+    </div>
+  </section>
+</div>
+<div id="toast"></div>
+
+<script src="/protocol-client.js"></script>
+<script>
+(() => {
+  'use strict';
+  const Proto = window.CSEN503Protocol;               // shared protocol library (Member 2)
+  const $ = (id) => document.getElementById(id);
+
+  // ------------------------------------------------------------------ state
+  let me = null;                  // my username
+  let ws = null;                  // current WebSocket
+  let state = { protocol: 'json', contacts: {} };   // saved in localStorage per user
+  let activePeer = null;          // chat currently open (null = list screen)
+  let onlineUsers = [];           // from server "presence" messages
+  let conn = 'offline';           // 'offline' | 'connecting' | 'online'
+  let attempt = 0;                // reconnect attempts so far
+  let reconnectTimer = null, hbTimer = null, pongTimer = null;
+  let leaving = false;            // true when the user pressed log out
+  const dedup = new Proto.ClientDeduplicator(2000);   // in-memory duplicate filter
+
+  const PROTO_LABEL = { json: 'JSON', pipe: 'Pipe', binary: 'Binary' };
+  const MAX_MSGS_PER_CHAT = 500;
+  const HEARTBEAT_MS = 15000, PONG_TIMEOUT_MS = 8000;
+
+  // ------------------------------------------------------------ persistence
+  // Chat logs live in the browser, one key per username. localStorage can throw
+  // (private mode / full), so every access is wrapped.
+  const storeKey = (u) => `csen503:chat:${u}`;
+  function loadState(u) {
+    try {
+      const raw = localStorage.getItem(storeKey(u));
+      if (raw) { const s = JSON.parse(raw); if (s && s.contacts) return s; }
+    } catch (_) {}
+    return { protocol: 'json', contacts: {} };
+  }
+  function saveState() {
+    if (!me) return;
+    try { localStorage.setItem(storeKey(me), JSON.stringify(state)); } catch (_) {}
+  }
+
+  // --------------------------------------------------------------- helpers
+  const SAFE_ID = /^[A-Za-z0-9._-]{1,64}$/;
+  function toast(text) {
+    const t = $('toast'); t.textContent = text; t.classList.add('show');
+    clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 2600);
+  }
+  const hhmm = (ts) => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  function show(screen) {
+    for (const s of document.querySelectorAll('.screen')) s.classList.toggle('active', s.id === screen);
+  }
+  function ensureContact(peer) {
+    if (!state.contacts[peer]) state.contacts[peer] = { msgs: [], unread: 0 };
+    return state.contacts[peer];
+  }
+  function findMessage(id) {
+    for (const c of Object.values(state.contacts)) {
+      const m = c.msgs.find((x) => x.id === id);
+      if (m) return m;
+    }
+    return null;
+  }
+
+  // ------------------------------------------------------- connection state
+  function setConn(next) {
+    conn = next;
+    const text = { online: 'Connected', connecting: 'Connecting...', offline: 'Offline' }[next];
+    for (const [pill, label] of [['status', 'statusText'], ['status2', 'statusText2']]) {
+      $(pill).className = `status ${next}`;
+      $(label).textContent = text;
+    }
+    $('banner').classList.toggle('show', next !== 'online' && activePeer !== null);
+    renderPeerHeader();
+  }
+
+  function connect() {
+    if (!me || leaving) return;
+    clearTimeout(reconnectTimer);
+    setConn('connecting');
+    const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const sock = new WebSocket(`${scheme}//${location.host}`);
+    sock.binaryType = 'arraybuffer';
+    ws = sock;
+
+    // Every handler ignores events from an old socket that we already replaced.
+    sock.onopen = () => {
+      if (sock !== ws) return;
+      // First frame: identify ourselves, and say which protocol we want to talk.
+      sendEnvelope(Proto.buildEnvelope({ type: 'auth', from: me, body: me, meta: { protocol: state.protocol } }));
+    };
+    sock.onmessage = (ev) => { if (sock === ws) handleFrame(ev.data); };
+    sock.onclose = () => { if (sock === ws) handleDisconnect(); };
+    sock.onerror = () => {};   // onclose always follows; nothing extra to do
+  }
+
+  function handleDisconnect() {
+    stopHeartbeat();
+    setConn('offline');
+    if (leaving) return;
+    // exponential back-off: 1s, 2s, 4s, 8s, then every 8s
+    const delay = Math.min(8000, 1000 * 2 ** attempt);
+    attempt += 1;
+    clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(connect, delay);
+  }
+
+  // Throw away a socket we no longer trust (no pong) and reconnect right away.
+  function dropSocket() {
+    const old = ws;
+    ws = null;
+    if (old) { old.onclose = old.onmessage = old.onopen = old.onerror = null; try { old.close(); } catch (_) {} }
+    handleDisconnect();
+  }
+
+  function startHeartbeat() {
+    stopHeartbeat();
+    hbTimer = setInterval(sendPing, HEARTBEAT_MS);
+  }
+  function stopHeartbeat() { clearInterval(hbTimer); clearTimeout(pongTimer); }
+  function sendPing() {
+    if (conn !== 'online') return;
+    sendEnvelope(Proto.buildEnvelope({ type: 'ping', from: me, body: 'ping', ts: Date.now() }));
+    clearTimeout(pongTimer);
+    pongTimer = setTimeout(dropSocket, PONG_TIMEOUT_MS);   // no pong => connection is dead
+  }
+
+  // ---------------------------------------------------------------- sending
+  function sendEnvelope(env) {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+    try { ws.send(Proto.encodeFrame(env, state.protocol).frame); return true; }
+    catch (err) { console.error('send failed', err); return false; }
+  }
+
+  function transmit(msg) {
+    // Same id every time => if the server already has it, it answers "duplicate" instead of delivering twice.
+    return sendEnvelope(Proto.buildEnvelope({ type: 'msg', id: msg.id, from: me, to: msg.to, body: msg.body, ts: msg.ts }));
+  }
+
+  function resendPending() {
+    for (const [peer, c] of Object.entries(state.contacts)) {
+      for (const m of c.msgs) if (m.dir === 'out' && m.status === 'pending') transmit(m);
+    }
+  }
+
+  function sendCurrent() {
+    const input = $('msgInput');
+    const body = input.value.trim();
+    if (!body || !activePeer) return;
+    const env = Proto.buildEnvelope({ type: 'msg', from: me, to: activePeer, body });
+    const check = Proto.validateClientMessage(env);
+    if (!check.valid) { toast(check.errors.join('; ')); return; }
+
+    const msg = { id: env.id, dir: 'out', from: me, to: activePeer, body, ts: env.ts, status: 'pending' };
+    const c = ensureContact(activePeer);
+    c.msgs.push(msg);
+    trim(c); saveState();
+    input.value = '';
+    renderMessages(); renderContacts();
+    if (conn === 'online') transmit(msg);          // otherwise it stays "pending" and goes out after reconnect
+    input.focus();
+  }
+  const trim = (c) => { if (c.msgs.length > MAX_MSGS_PER_CHAT) c.msgs.splice(0, c.msgs.length - MAX_MSGS_PER_CHAT); };
+
+  // -------------------------------------------------------------- receiving
+  function handleFrame(data) {
+    let envelope;
+    try { envelope = Proto.decodeFrame(data).envelope; }
+    catch (err) { console.warn('bad frame', err); return; }
+
+    switch (envelope.type) {
+      case 'auth_ok':
+        attempt = 0;
+        state.protocol = Proto.normalizeProtocol(envelope.meta?.protocol || state.protocol);
+        saveState(); setConn('online'); startHeartbeat(); renderSettings();
+        resendPending();                              // push out anything typed while offline
+        break;
+
+      case 'presence':
+        onlineUsers = envelope.meta?.onlineUsers || [];
+        renderOnline(); renderContacts(); renderPeerHeader();
+        break;
+
+      case 'protocol_ack':
+        state.protocol = Proto.normalizeProtocol(envelope.meta?.protocol || envelope.body);
+        saveState(); renderSettings();
+        toast(`Now using ${PROTO_LABEL[state.protocol]}`);
+        break;
+
+      case 'pong': {
+        clearTimeout(pongTimer);
+        const sent = Number(envelope.meta?.clientTs);
+        if (sent) $('rtt').textContent = `${Math.max(0, Date.now() - sent)} ms`;
+        break;
+      }
+
+      case 'ack': {
+        let info = {};
+        try { info = JSON.parse(envelope.body || '{}'); } catch (_) {}
+        const msg = findMessage(envelope.meta?.msgId || info.id);
+        if (msg && msg.status !== 'delivered') {
+          // delivered = recipient's phone was online; otherwise the server stored it for them
+          msg.status = info.delivered ? 'delivered' : 'sent';
+          saveState(); if (activePeer) renderMessages(); renderContacts();
+        }
+        break;
+      }
+
+      case 'error':
+        toast(envelope.body || 'Server error');
+        break;
+
+      case 'msg':
+        receiveMessage(envelope);
+        break;
+      default: break;
+    }
+  }
+
+  function receiveMessage(env) {
+    if (!env.from || env.to !== me) return;
+    // Two layers of duplicate protection: in-memory filter + the saved log (survives refresh).
+    if (dedup.checkAndRecord(env.id) || findMessage(env.id)) return;
+    const c = ensureContact(env.from);
+    c.msgs.push({ id: env.id, dir: 'in', from: env.from, to: me, body: env.body, ts: env.ts || Date.now(), seq: env.seq });
+    trim(c);
+    if (activePeer === env.from) { renderMessages(); } else { c.unread += 1; }
+    saveState(); renderContacts();
+  }
+
+  // -------------------------------------------------------------- rendering
+  function initial(name) { return (name[0] || '?').toUpperCase(); }
+
+  function renderContacts() {
+    const list = $('contacts');
+    list.textContent = '';
+    const peers = Object.keys(state.contacts).sort((a, b) => lastTs(b) - lastTs(a));
+    if (!peers.length) {
+      const li = document.createElement('li');
+      li.className = 'empty'; li.style.display = 'block'; li.style.cursor = 'default';
+      li.textContent = 'No chats yet. Type a username above, or tap someone who is online.';
+      list.appendChild(li); return;
+    }
+    for (const peer of peers) {
+      const c = state.contacts[peer];
+      const last = c.msgs[c.msgs.length - 1];
+      const li = document.createElement('li');
+      li.onclick = () => openChat(peer);
+
+      const av = document.createElement('div');
+      av.className = 'avatar' + (onlineUsers.includes(peer) ? ' on' : '');
+      av.textContent = initial(peer);
+
+      const main = document.createElement('div'); main.className = 'c-main';
+      const name = document.createElement('div'); name.className = 'c-name'; name.textContent = peer;
+      const prev = document.createElement('div'); prev.className = 'c-last';
+      prev.textContent = last ? (last.dir === 'out' ? 'You: ' : '') + last.body : 'No messages yet';
+      main.append(name, prev);
+
+      const side = document.createElement('div'); side.className = 'c-side';
+      side.textContent = last ? hhmm(last.ts) : '';
+      if (c.unread) {
+        const b = document.createElement('div'); b.className = 'badge'; b.textContent = c.unread; side.appendChild(b);
+      }
+      li.append(av, main, side);
+      list.appendChild(li);
+    }
+  }
+  const lastTs = (peer) => { const m = state.contacts[peer].msgs; return m.length ? m[m.length - 1].ts : 0; };
+
+  function renderOnline() {
+    const others = onlineUsers.filter((u) => u !== me);
+    const row = $('onlineRow');
+    row.textContent = '';
+    row.append(others.length ? 'Online now: ' : 'Online now: nobody else yet');
+    for (const u of others) {
+      const chip = document.createElement('span');
+      chip.className = 'chip'; chip.textContent = u; chip.onclick = () => openChat(u);
+      row.appendChild(chip);
+    }
+  }
+
+  function renderPeerHeader() {
+    if (!activePeer) return;
+    $('peerName').firstChild.nodeValue = activePeer;
+    $('peerState').textContent = onlineUsers.includes(activePeer) ? 'online' : 'offline - messages are saved for them';
+  }
+
+  const TICKS = { pending: ['\u{1F552}', 'Waiting to send'], sent: ['\u2713', 'Sent to server'], delivered: ['\u2713\u2713', 'Delivered'] };
+
+  function renderMessages() {
+    const box = $('messages');
+    const stick = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+    box.textContent = '';
+    const c = state.contacts[activePeer];
+    if (!c) return;
+    for (const m of c.msgs) {
+      const b = document.createElement('div');
+      b.className = 'bubble' + (m.dir === 'out' ? ' mine' : '');
+      const text = document.createElement('div'); text.textContent = m.body;
+      const meta = document.createElement('div'); meta.className = 'meta';
+      const time = document.createElement('span'); time.textContent = hhmm(m.ts);
+      meta.appendChild(time);
+      if (m.dir === 'out') {
+        const [sym, label] = TICKS[m.status] || TICKS.pending;
+        const t = document.createElement('span');
+        t.className = 'tick ' + m.status; t.textContent = sym; t.title = label;
+        meta.appendChild(t);
+      }
+      b.append(text, meta);
+      box.appendChild(b);
+    }
+    if (stick) box.scrollTop = box.scrollHeight;
+  }
+
+  function renderSettings() {
+    $('protoSelect').value = state.protocol;
+    $('meProto').textContent = `using ${PROTO_LABEL[state.protocol]} protocol`;
+  }
+
+  // ------------------------------------------------------------- navigation
+  function openChat(peer) {
+    if (!SAFE_ID.test(peer) || peer === me) { toast('Invalid username'); return; }
+    activePeer = peer;
+    const c = ensureContact(peer);
+    c.unread = 0; saveState();
+    $('peerName').textContent = peer;
+    const small = document.createElement('small'); small.id = 'peerState'; $('peerName').appendChild(small);
+    show('chat');
+    renderPeerHeader(); setConn(conn);
+    renderMessages();
+    $('messages').scrollTop = $('messages').scrollHeight;
+  }
+  function closeChat() { activePeer = null; show('list'); renderContacts(); $('banner').classList.remove('show'); }
+
+  // ------------------------------------------------------------------ login
+  function login() {
+    const name = $('username').value.trim();
+    if (!SAFE_ID.test(name)) { $('loginError').textContent = 'Use 1-32 letters, numbers, dot, dash or underscore.'; return; }
+    $('loginError').textContent = '';
+    me = name; leaving = false; attempt = 0;
+    state = loadState(me);
+    state.protocol = Proto.normalizeProtocol($('loginProto').value);
+    try { localStorage.setItem('csen503:lastUser', me); localStorage.setItem('csen503:lastProto', state.protocol); } catch (_) {}
+    saveState();
+    $('meName').firstChild ? ($('meName').firstChild.nodeValue = me) : null;
+    renderSettings(); renderContacts(); renderOnline();
+    show('list'); connect();
+  }
+  function logout() {
+    leaving = true; stopHeartbeat(); clearTimeout(reconnectTimer);
+    if (ws) { const s = ws; ws = null; s.onclose = null; try { s.close(); } catch (_) {} }
+    try { localStorage.removeItem('csen503:lastUser'); } catch (_) {}
+    me = null; activePeer = null; onlineUsers = []; setConn('offline'); show('login');
+  }
+
+  // ----------------------------------------------------------------- wiring
+  $('loginBtn').onclick = login;
+  $('username').addEventListener('keydown', (e) => { if (e.key === 'Enter') login(); });
+  $('logoutBtn').onclick = logout;
+  $('backBtn').onclick = closeChat;
+  $('sendBtn').onclick = sendCurrent;
+  $('msgInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendCurrent(); });
+  $('newPeerBtn').onclick = () => { const p = $('newPeer').value.trim(); if (p) { $('newPeer').value = ''; openChat(p); } };
+  $('newPeer').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('newPeerBtn').click(); });
+  $('protoSelect').onchange = (e) => {
+    const next = e.target.value;
+    if (conn !== 'online') { state.protocol = next; saveState(); renderSettings(); return; }
+    // Ask the server to switch; we only change ours when it answers with protocol_ack.
+    sendEnvelope(Proto.createProtocolSwitch(me, next));
+  };
+
+  // Phones sleep and change networks: when the page becomes visible again, reconnect now.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || !me) return;
+    if (conn === 'online') sendPing(); else { attempt = 0; connect(); }
+  });
+  window.addEventListener('online', () => { if (me && conn !== 'online') { attempt = 0; connect(); } });
+
+  // Remember the last username/protocol for quick re-login.
+  try {
+    const u = localStorage.getItem('csen503:lastUser'), p = localStorage.getItem('csen503:lastProto');
+    if (p) $('loginProto').value = p;
+    if (u) { $('username').value = u; login(); }
+  } catch (_) {}
+})();
+</script>
+</body>
+</html>
