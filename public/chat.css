@@ -1,0 +1,94 @@
+/* Member 3 - styles for the mobile chat UI (chat.html) */
+  :root {
+    --bg: #f1f5f4; --surface: #ffffff; --text: #14201e; --muted: #6b7b78;
+    --border: #dde5e3; --accent: #0f766e; --accent-text: #ffffff;
+    --mine: #d6f3ec; --theirs: #ffffff; --danger: #dc2626; --ok: #16a34a; --warn: #d97706;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0e1514; --surface: #16201f; --text: #e8f0ee; --muted: #8fa19d;
+      --border: #25332f; --accent: #14b8a6; --accent-text: #04201c;
+      --mine: #0f3d37; --theirs: #1b2926;
+    }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: var(--text); font-size: 16px;
+  }
+  #app { height: 100%; max-width: 640px; margin: 0 auto; position: relative; background: var(--bg); }
+  .screen {
+    display: none; flex-direction: column; height: 100%; height: 100dvh;
+    padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .screen.active { display: flex; }
+  button, input, select { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+
+  /* ----- top bars ----- */
+  .bar {
+    display: flex; align-items: center; gap: 10px; padding: 12px 14px;
+    background: var(--accent); color: var(--accent-text);
+  }
+  .bar h1 { font-size: 18px; margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bar small { display: block; font-size: 12px; font-weight: 400; opacity: .85; }
+  .icon-btn { background: transparent; border: 0; color: inherit; font-size: 20px; padding: 4px 8px; border-radius: 8px; }
+
+  /* connection pill */
+  .status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 3px 10px; border-radius: 999px; background: rgba(0,0,0,.18); }
+  .status .dot { width: 8px; height: 8px; border-radius: 50%; background: #9ca3af; }
+  .status.online .dot { background: #4ade80; }
+  .status.connecting .dot { background: #fbbf24; animation: pulse 1s infinite; }
+  .status.offline .dot { background: #f87171; }
+  @keyframes pulse { 50% { opacity: .3; } }
+
+  /* ----- login ----- */
+  #login { justify-content: center; padding: 24px; gap: 14px; }
+  #login h1 { margin: 0; font-size: 26px; }
+  #login p { margin: 0; color: var(--muted); }
+  .field { display: flex; flex-direction: column; gap: 6px; }
+  .field label { font-size: 13px; color: var(--muted); }
+  .input {
+    width: 100%; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border);
+    background: var(--surface); outline: none;
+  }
+  .input:focus { border-color: var(--accent); }
+  .primary { background: var(--accent); color: var(--accent-text); border: 0; padding: 13px 16px; border-radius: 12px; font-weight: 600; }
+  .error-text { color: var(--danger); font-size: 14px; min-height: 18px; }
+
+  /* ----- chat list ----- */
+  .newchat { display: flex; gap: 8px; padding: 10px 12px; background: var(--surface); border-bottom: 1px solid var(--border); }
+  .newchat .input { padding: 10px 12px; }
+  .newchat .primary { padding: 10px 14px; }
+  .online-row { padding: 8px 12px; font-size: 13px; color: var(--muted); border-bottom: 1px solid var(--border); background: var(--surface); }
+  .chip { display: inline-block; margin: 4px 6px 0 0; padding: 4px 10px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); color: var(--text); font-size: 13px; }
+  .chip::before { content: "● "; color: var(--ok); }
+  #contacts { flex: 1; overflow-y: auto; margin: 0; padding: 0; list-style: none; }
+  #contacts li { display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--border); background: var(--surface); cursor: pointer; }
+  .avatar { width: 42px; height: 42px; border-radius: 50%; background: var(--accent); color: var(--accent-text); display: grid; place-items: center; font-weight: 700; flex: none; position: relative; }
+  .avatar.on::after { content: ""; position: absolute; right: -1px; bottom: -1px; width: 12px; height: 12px; border-radius: 50%; background: var(--ok); border: 2px solid var(--surface); }
+  .c-main { flex: 1; min-width: 0; }
+  .c-name { font-weight: 600; }
+  .c-last { color: var(--muted); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .c-side { text-align: right; font-size: 12px; color: var(--muted); }
+  .badge { display: inline-block; min-width: 20px; padding: 2px 6px; margin-top: 4px; border-radius: 999px; background: var(--accent); color: var(--accent-text); font-weight: 700; text-align: center; }
+  .empty { padding: 28px 20px; text-align: center; color: var(--muted); }
+  .settings { padding: 10px 12px; display: flex; gap: 10px; align-items: center; background: var(--surface); border-top: 1px solid var(--border); font-size: 14px; }
+  .settings select { padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); }
+
+  /* ----- conversation ----- */
+  #messages { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+  .bubble { max-width: 80%; padding: 8px 12px; border-radius: 16px; background: var(--theirs); border: 1px solid var(--border); align-self: flex-start; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .bubble.mine { align-self: flex-end; background: var(--mine); border-color: transparent; }
+  .meta { display: flex; justify-content: flex-end; gap: 6px; font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .tick.delivered { color: var(--accent); }
+  .composer { display: flex; gap: 8px; padding: 10px 12px; background: var(--surface); border-top: 1px solid var(--border); }
+  .composer { align-items: flex-end; }
+.composer .input { border-radius: 22px; resize: none; max-height: 120px; line-height: 1.35; font-family: inherit; }
+  .send { width: 46px; height: 46px; border-radius: 50%; border: 0; background: var(--accent); color: var(--accent-text); font-size: 18px; flex: none; }
+  .banner { display: none; padding: 6px 12px; text-align: center; font-size: 13px; background: var(--warn); color: #fff; }
+  .banner.show { display: block; }
+
+  #toast { position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%); background: #111827; color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .2s; max-width: 90%; z-index: 20; }
+  #toast.show { opacity: .95; }

@@ -47,7 +47,9 @@ The older protocol lab is still at `http://<ip>:4000/` (Member 2).
 
 ## 6. Demo-day checklist
 - [ ] Test on the **same network you will use in the demo** beforehand (the lab Wi-Fi may differ from home).
-- [ ] Hotspot ready as a backup.
+- [ ] Hotspot ready as a backup. Some hotspots block phones from reaching each other (client isolation): check that every phone can open the page.
+- [ ] **Every phone: set screen timeout (auto-lock) to 10 minutes.** A locked phone can drop its connection and make a working feature look broken.
 - [ ] Laptop plugged in, sleep disabled, firewall rule added.
 - [ ] Every phone opened the page once and shows **Connected**.
 - [ ] `http://<ip>:4000/metrics` open on the laptop for the live statistics.
+- [ ] Do one full test run with the same laptop, phones and hotspot before the evaluation: connect, chat, airplane-mode reconnect, special characters.
