@@ -446,4 +446,21 @@ if (require.main === module) {
 
   setInterval(() => {
     const snap = metrics.getSnapshot();
-    const pSnap = protocolTelemetry.getSnapshot
+    const pSnap = protocolTelemetry.getSnapshot();
+    const binCount = pSnap.protocols?.binary?.totalFrames ?? 0;
+    console.log(
+      `[METRICS] active=${snap.activeConnections} total=${snap.totalConnections} msgs=${snap.messagesRouted} rate=${snap.msgPerSec}msg/s ${snap.bytesPerSec}B/s | json=${pSnap.protocols.json.totalFrames}f pipe=${pSnap.protocols.pipe.totalFrames}f bin=${binCount}f switches=${pSnap.protocolSwitches}`
+    );
+  }, 5000);
+
+  httpServer.listen(DEFAULT_PORT, '0.0.0.0', () => {
+    const ips = getLocalLanAddresses();
+    console.log(`Server running on port ${DEFAULT_PORT}`);
+    console.log(`Local URL: http://localhost:${DEFAULT_PORT}`);
+    for (const ip of ips) {
+      console.log(`LAN URL: http://${ip}:${DEFAULT_PORT}`);
+    }
+  });
+}
+
+module.exports = { createChatServer, getLocalLanAddresses };
