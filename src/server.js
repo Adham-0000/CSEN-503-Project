@@ -107,12 +107,36 @@ function createChatServer() {
     }
   }
 
-  function flushPendingForUser(userId, socket) {
-    const queued = registry.flushOfflineQueue(userId);
-    for (const item of queued) {
-      sendFrameToSocket(socket, item);
+ function flushPendingForUser(userId, socket) {
+  const queued = registry.flushOfflineQueue(userId);
+  for (const item of queued) {
+    const sentToRecipient = sendFrameToSocket(socket, item);
+    if (sentToRecipient && item.from) {
+      const senderSockets = registry.getSocketsForUser(item.from);
+      const deliveryAck = buildEnvelope({
+        type: 'ack',
+        from: 'server',
+        to: item.from,
+        body: JSON.stringify({
+          id: item.id,
+          seq: item.seq,
+          delivered: true,
+          queued: false,
+          flushedOnReconnect: true
+        }),
+        meta: {
+          msgId: item.id,
+          seq: item.seq,
+          delivered: true,
+          queued: false
+        }
+      });
+      for (const sSock of senderSockets) {
+        sendFrameToSocket(sSock, deliveryAck);
+      }
     }
   }
+}
 
   function serveStaticFile(req, res) {
     const parsedUrl = new URL(req.url || '/', 'http://localhost');
