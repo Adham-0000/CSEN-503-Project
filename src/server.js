@@ -131,6 +131,55 @@ function createChatServer() {
     }
   }
 
+// Send the latest group list to every active connection
+// belonging to a particular user.
+function sendGroupListToUser(username) {
+  const sockets = registry.getSocketsForUser(username);
+
+  if (!sockets || sockets.length === 0) return;
+
+  let groups;
+
+  try {
+    groups = getUserGroups(username);
+  } catch (error) {
+    console.error('Could not retrieve groups for', username, error.message);
+    return;
+  }
+
+  const update = buildEnvelope({
+    type: 'room_list',
+    from: 'server',
+    to: username,
+    body: JSON.stringify(groups),
+    meta: {
+      action: 'groups_updated',
+      count: groups.length
+    }
+  });
+
+  for (const socket of sockets) {
+    sendFrameToSocket(socket, update);
+  }
+}
+
+// Notify every current member when a group's membership changes.
+
+function broadcastGroupUpdates(groupId, requester) {
+  try {
+    const groupInfo = getGroupMembers(groupId, requester);
+
+    for (const member of groupInfo.members) {
+      sendGroupListToUser(member.username);
+    }
+  } catch (error) {
+    console.error(
+      'Group update broadcast failed:',
+      error.message
+    );
+  }
+}
+
  
 function flushPendingForUser(userId, socket) {
   // Keep compatibility with any messages in the old memory queue.
@@ -272,6 +321,7 @@ function flushPendingForUser(userId, socket) {
           currentUser,
           currentProto
         );
+       
 
         metrics.recordTraffic(byteLength, envelope.type === 'msg');
         protocolTelemetry.recordInbound(protocol, byteLength, decodeMs);
@@ -487,71 +537,83 @@ function flushPendingForUser(userId, socket) {
         }
 
         // 1. CREATE GROUP
-        if (envelope.type === 'create_group') {
-          try {
-            const group = createGroup(
-              currentUser,
-              envelope.body
-            );
+        
+if (envelope.type === 'create_group') {
+  try {
+    const group = createGroup(
+      currentUser,
+      envelope.body
+    );
 
-            sendFrameToSocket(
-              socket,
-              buildEnvelope({
-                type: 'ack',
-                from: 'server',
-                to: currentUser,
-                body: JSON.stringify({
-                  action: 'group_created',
-                  group
-                }),
-                meta: {
-                  action: 'group_created',
-                  groupId: group.groupId,
-                  groupName: group.groupName
-                }
-              }),
-              currentProto
-            );
-          } catch (error) {
-            sendFeatureError(error, 'ERR_CREATE_GROUP');
-          }
-
-          return;
+    sendFrameToSocket(
+      socket,
+      buildEnvelope({
+        type: 'ack',
+        from: 'server',
+        to: currentUser,
+        body: JSON.stringify({
+          action: 'group_created',
+          group
+        }),
+        meta: {
+          action: 'group_created',
+          groupId: group.groupId,
+          groupName: group.groupName
         }
+      }),
+      currentProto
+    );
+
+    // Update the group list in real time.
+    broadcastGroupUpdates(group.groupId, currentUser);
+
+  } catch (error) {
+    sendFeatureError(error, 'ERR_CREATE_GROUP');
+  }
+
+  return;
+}
+
 
         // 2. ADD GROUP MEMBER
-        if (envelope.type === 'add_group_member') {
-          try {
-            addGroupMember(
-              envelope.room,
-              currentUser,
-              envelope.to
-            );
+        
+if (envelope.type === 'add_group_member') {
+  try {
+    addGroupMember(
+      envelope.room,
+      currentUser,
+      envelope.to
+    );
 
-            sendFrameToSocket(
-              socket,
-              buildEnvelope({
-                type: 'ack',
-                from: 'server',
-                to: currentUser,
-                body: JSON.stringify({
-                  action: 'member_added',
-                  room: envelope.room,
-                  username: envelope.to
-                }),
-                meta: {
-                  action: 'member_added',
-                  room: envelope.room
-                }
-              }),
-              currentProto
-            );
-          } catch (error) {
-            sendFeatureError(error, 'ERR_ADD_GROUP_MEMBER');
-          }
-
-          return;
+    sendFrameToSocket(
+      socket,
+      buildEnvelope({
+        type: 'ack',
+        from: 'server',
+        to: currentUser,
+        body: JSON.stringify({
+          action: 'member_added',
+          room: envelope.room,
+          username: envelope.to
+        }),
+        meta: {
+          action: 'member_added',
+          room: envelope.room
         }
+      }),
+      currentProto
+    );
+
+    // Update all current group members.
+    broadcastGroupUpdates(envelope.room, currentUser);
+
+  } catch (error) {
+    sendFeatureError(error, 'ERR_ADD_GROUP_MEMBER');
+  }
+
+  return;
+}
+
 
         // 3. LIST USER GROUPS
         if (envelope.type === 'list_groups') {
