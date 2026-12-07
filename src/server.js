@@ -13,9 +13,19 @@ const {
 } = require('./auth');
 const {
   savePrivateMessage,
+  saveGroupMessage,
+  getPrivateHistory,
+  getGroupHistory,
   getPendingDeliveries,
   markMessageDelivered
 } = require('./messageStorage');
+const {
+  createGroup,
+  addGroupMember,
+  isGroupMember,
+  getGroupMembers,
+  getUserGroups
+} = require('./groups');
 const {
   SUPPORTED_PROTOCOLS,
   ProtocolError,
@@ -460,7 +470,330 @@ function flushPendingForUser(userId, socket) {
           return;
         }
 
-        
+   
+        // Helper for sending feature-related errors to the client.
+        function sendFeatureError(error, code = 'ERR_GROUP_OPERATION') {
+          sendFrameToSocket(
+            socket,
+            buildEnvelope({
+              type: 'error',
+              from: 'server',
+              to: currentUser,
+              body: error.message || 'Operation failed',
+              meta: { code }
+            }),
+            currentProto
+          );
+        }
+
+        // 1. CREATE GROUP
+        if (envelope.type === 'create_group') {
+          try {
+            const group = createGroup(
+              currentUser,
+              envelope.body
+            );
+
+            sendFrameToSocket(
+              socket,
+              buildEnvelope({
+                type: 'ack',
+                from: 'server',
+                to: currentUser,
+                body: JSON.stringify({
+                  action: 'group_created',
+                  group
+                }),
+                meta: {
+                  action: 'group_created',
+                  groupId: group.groupId,
+                  groupName: group.groupName
+                }
+              }),
+              currentProto
+            );
+          } catch (error) {
+            sendFeatureError(error, 'ERR_CREATE_GROUP');
+          }
+
+          return;
+        }
+
+        // 2. ADD GROUP MEMBER
+        if (envelope.type === 'add_group_member') {
+          try {
+            addGroupMember(
+              envelope.room,
+              currentUser,
+              envelope.to
+            );
+
+            sendFrameToSocket(
+              socket,
+              buildEnvelope({
+                type: 'ack',
+                from: 'server',
+                to: currentUser,
+                body: JSON.stringify({
+                  action: 'member_added',
+                  room: envelope.room,
+                  username: envelope.to
+                }),
+                meta: {
+                  action: 'member_added',
+                  room: envelope.room
+                }
+              }),
+              currentProto
+            );
+          } catch (error) {
+            sendFeatureError(error, 'ERR_ADD_GROUP_MEMBER');
+          }
+
+          return;
+        }
+
+        // 3. LIST USER GROUPS
+        if (envelope.type === 'list_groups') {
+          try {
+            const groups = getUserGroups(currentUser);
+
+            sendFrameToSocket(
+              socket,
+              buildEnvelope({
+                type: 'room_list',
+                from: 'server',
+                to: currentUser,
+                body: JSON.stringify(groups),
+                meta: {
+                  count: groups.length
+                }
+              }),
+              currentProto
+            );
+          } catch (error) {
+            sendFeatureError(error, 'ERR_LIST_GROUPS');
+          }
+
+          return;
+        }
+
+        // 4. JOIN GROUP ROOM
+        if (envelope.type === 'join_room') {
+          try {
+            // This also verifies that the requester is a member.
+            const group = getGroupMembers(
+              envelope.room,
+              currentUser
+            );
+
+            sendFrameToSocket(
+              socket,
+              buildEnvelope({
+                type: 'room_list',
+                from: 'server',
+                to: currentUser,
+                body: JSON.stringify(group),
+                meta: {
+                  action: 'joined_room',
+                  room: envelope.room
+                }
+              }),
+              currentProto
+            );
+          } catch (error) {
+            sendFeatureError(error, 'ERR_JOIN_GROUP');
+          }
+
+          return;
+        }
+
+        // 5. LEAVE GROUP ROOM VIEW
+        if (envelope.type === 'leave_room') {
+          try {
+            if (!isGroupMember(envelope.room, currentUser)) {
+              throw new Error('You are not a member of this group');
+            }
+
+            sendFrameToSocket(
+              socket,
+              buildEnvelope({
+                type: 'ack',
+                from: 'server',
+                to: currentUser,
+                body: JSON.stringify({
+                  action: 'left_room_view',
+                  room: envelope.room
+                }),
+                meta: {
+                  action: 'left_room_view',
+                  room: envelope.room
+                }
+              }),
+              currentProto
+            );
+          } catch (error) {
+            sendFeatureError(error, 'ERR_LEAVE_GROUP');
+          }
+
+          return;
+        }
+
+        // 6. GROUP MESSAGE
+        if (envelope.type === 'group_msg') {
+          try {
+            const outgoing = buildEnvelope(
+              {
+                ...envelope,
+                type: 'group_msg',
+                from: currentUser,
+                seq: registry.nextSequence()
+              },
+              currentUser
+            );
+
+            // Check group membership and save the message first.
+            const stored = saveGroupMessage(
+              outgoing,
+              protocol
+            );
+
+            const group = getGroupMembers(
+              envelope.room,
+              currentUser
+            );
+
+            let deliveredCount = 0;
+            let queuedCount = 0;
+
+            if (stored.duplicate) {
+              // Update the existing duplicate metrics.
+              for (const member of group.members) {
+                if (member.username !== currentUser) {
+                  deduplicator.checkAndRecord(
+                    outgoing.id,
+                    member.username
+                  );
+                }
+              }
+            } else {
+              // Send the message to every other group member.
+              for (const member of group.members) {
+                if (member.username === currentUser) continue;
+
+                const result = sendFrameToUser(
+                  member.username,
+                  outgoing
+                );
+
+                if (result.delivered) {
+                  deliveredCount += 1;
+
+                  markMessageDelivered(
+                    outgoing.id,
+                    member.username
+                  );
+                } else if (result.queued) {
+                  queuedCount += 1;
+                }
+              }
+            }
+
+            // Tell the sender what happened.
+            sendFrameToSocket(
+              socket,
+              buildEnvelope({
+                type: 'ack',
+                from: 'server',
+                to: currentUser,
+                body: JSON.stringify({
+                  id: outgoing.id,
+                  room: envelope.room,
+                  deliveredCount,
+                  queuedCount,
+                  duplicate: stored.duplicate
+                }),
+                meta: {
+                  msgId: outgoing.id,
+                  room: envelope.room,
+                  deliveredCount,
+                  queuedCount,
+                  duplicate: stored.duplicate
+                }
+              }),
+              currentProto
+            );
+          } catch (error) {
+            sendFeatureError(error, 'ERR_GROUP_MESSAGE');
+          }
+
+          return;
+        }
+
+        // 7. CONVERSATION HISTORY
+        if (envelope.type === 'history_req') {
+          try {
+            const requestedLimit = envelope.meta?.limit;
+            const limit = Number.isInteger(requestedLimit)
+              ? requestedLimit
+              : 100;
+
+            let messages;
+            let scope;
+            let peer = null;
+            let room = null;
+
+            if (envelope.room) {
+              // Group history requires group membership.
+              room = envelope.room;
+
+              messages = getGroupHistory(
+                room,
+                currentUser,
+                limit
+              );
+
+              scope = 'group';
+            } else if (envelope.to) {
+              // Private conversation history.
+              peer = envelope.to;
+
+              messages = getPrivateHistory(
+                currentUser,
+                peer,
+                limit
+              );
+
+              scope = 'private';
+            } else {
+              throw new Error(
+                'History request requires a peer or group ID'
+              );
+            }
+
+            sendFrameToSocket(
+              socket,
+              buildEnvelope({
+                type: 'history_res',
+                from: 'server',
+                to: currentUser,
+                body: JSON.stringify(messages),
+                meta: {
+                  scope,
+                  peer,
+                  room,
+                  count: messages.length
+                }
+              }),
+              currentProto
+            );
+          } catch (error) {
+            sendFeatureError(error, 'ERR_HISTORY_REQUEST');
+          }
+
+          return;
+        }
+     
 if (envelope.type === 'msg' && envelope.to) {
   const outgoing = buildEnvelope(
     {

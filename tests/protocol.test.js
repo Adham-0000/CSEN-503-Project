@@ -558,3 +558,71 @@ test('V1 Rubric Encapsulation & Burst: Arabic, quotes, braces, pipe, backslash, 
     await new Promise((resolve) => httpServer.close(resolve));
   }
 });
+
+test('Group management commands: JSON, Pipe and Binary compatibility', () => {
+  const commands = [
+    buildEnvelope({
+      type: 'create_group',
+      from: 'phone1',
+      body: 'Computer Networks'
+    }),
+
+    buildEnvelope({
+      type: 'add_group_member',
+      from: 'phone1',
+      to: 'phone2',
+      room: 'group123',
+      body: ''
+    }),
+
+    buildEnvelope({
+      type: 'list_groups',
+      from: 'phone1',
+      body: ''
+    })
+  ];
+
+  // Test every command using all three protocols.
+  for (const command of commands) {
+    assert.equal(
+      validateEnvelope(command).valid,
+      true,
+      `Invalid command: ${command.type}`
+    );
+
+    for (const protocol of ['json', 'pipe', 'binary']) {
+      const encoded = encodeOutgoingFrame(command, protocol);
+      const decoded = decodeIncomingFrame(encoded.frame);
+
+      assert.equal(decoded.protocol, protocol);
+
+      assert.deepEqual(
+        decoded.envelope,
+        command,
+        `${command.type} failed using ${protocol}`
+      );
+    }
+  }
+
+  // Invalid group creation must be rejected.
+  const invalidGroup = buildEnvelope({
+    type: 'create_group',
+    from: 'phone1',
+    body: ''
+  });
+
+  assert.equal(validateEnvelope(invalidGroup).valid, false);
+
+  // Adding a member without a group ID must be rejected.
+  const invalidMember = buildEnvelope({
+    type: 'add_group_member',
+    from: 'phone1',
+    body: ''
+  });
+
+  assert.equal(validateEnvelope(invalidMember).valid, false);
+
+  console.log('PASS: Group commands work across all three protocols');
+  console.log('PASS: Invalid group commands rejected');
+});
+

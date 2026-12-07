@@ -172,6 +172,48 @@ function validateEnvelope(envelope, options = {}) {
     }
   }
 
+  // Validate group creation requests.
+  if (envelope.type === 'create_group') {
+    if (
+      typeof envelope.body !== 'string' ||
+      !envelope.body.trim()
+    ) {
+      errors.push({
+        field: 'body',
+        code: 'ERR_EMPTY_GROUP_NAME',
+        message: 'Group name cannot be empty'
+      });
+    } else if (envelope.body.trim().length > 64) {
+      errors.push({
+        field: 'body',
+        code: 'ERR_GROUP_NAME_TOO_LONG',
+        message: 'Group name cannot exceed 64 characters'
+      });
+    }
+  }
+
+  // Validate adding a member to a group.
+  if (envelope.type === 'add_group_member') {
+    if (!envelope.room) {
+      errors.push({
+        field: 'room',
+        code: 'ERR_MISSING_ROOM',
+        message: 'Adding a member requires a group ID'
+      });
+    }
+
+    if (!envelope.to) {
+      errors.push({
+        field: 'to',
+        code: 'ERR_MISSING_MEMBER',
+        message: 'Adding a member requires a username in the to field'
+      });
+    }
+  }
+
+  // Listing groups requires no additional fields.
+  // The authenticated sender identifies whose groups to retrieve.
+
   return {
     valid: errors.length === 0,
     errors
