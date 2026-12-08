@@ -20,25 +20,53 @@
 <body>
 <div id="app">
 
-  <!-- Screen 1: pick a username -->
-  <section id="login" class="screen active">
-    <h1>CSEN 503 Chat</h1>
-    <p>Pick a username. Use the same one next time to get your old chats back.</p>
-    <div class="field">
-      <label for="username">Username (letters, numbers, - _ .)</label>
-      <input id="username" class="input" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="32" placeholder="e.g. phone1" />
-    </div>
-    <div class="field">
-      <label for="loginProto">Wire protocol</label>
-      <select id="loginProto" class="input">
-        <option value="json">Protocol 1 - JSON</option>
-        <option value="pipe">Protocol 2 - Pipe-delimited</option>
-        <option value="binary">Protocol 3 - Binary + CRC-32</option>
-      </select>
-    </div>
-    <div id="loginError" class="error-text"></div>
-    <button id="loginBtn" class="primary">Join chat</button>
-  </section>
+ 
+<!-- Screen 1: Registration and Login -->
+<section id="login" class="screen active">
+  <h1>CSEN 503 Chat</h1>
+  <p>Log in to your account or create a new account to start chatting.</p>
+
+  <div class="field">
+    <label for="username">Username</label>
+    <input
+      id="username"
+      class="input"
+      autocomplete="username"
+      autocapitalize="none"
+      autocorrect="off"
+      spellcheck="false"
+      maxlength="32"
+      placeholder="e.g. phone1"
+    />
+  </div>
+
+  <div class="field">
+    <label for="password">Password</label>
+    <input
+      id="password"
+      class="input"
+      type="password"
+      autocomplete="current-password"
+      minlength="8"
+      maxlength="128"
+      placeholder="Enter your password"
+    />
+  </div>
+
+  <div class="field">
+    <label for="loginProto">Wire protocol</label>
+    <select id="loginProto" class="input">
+      <option value="json">Protocol 1 - JSON</option>
+      <option value="pipe">Protocol 2 - Pipe-delimited</option>
+      <option value="binary">Protocol 3 - Binary + CRC-32</option>
+    </select>
+  </div>
+
+  <div id="loginError" class="error-text"></div>
+
+  <button id="loginBtn" class="primary">Log in</button>
+  <button id="registerBtn" class="primary">Create account</button>
+</section>
 
   <!-- Screen 2: list of chats -->
   <section id="list" class="screen">
@@ -53,6 +81,40 @@
     </div>
     <div class="online-row" id="onlineRow">Online now: nobody else yet</div>
     <ul id="contacts"></ul>
+
+<!-- Group Chat Section -->
+<div class="group-section">
+  <h2>Group Chats</h2>
+
+  <div class="newchat">
+    <input
+      id="newGroupName"
+      class="input"
+      placeholder="Enter new group name"
+      maxlength="64"
+    />
+    <button id="createGroupBtn" class="primary">
+      Create Group
+    </button>
+  </div>
+
+  <ul id="groups"></ul>
+
+  <div class="newchat">
+    <input
+      id="groupMember"
+      class="input"
+      placeholder="Username to add"
+      maxlength="64"
+    />
+    <button id="addMemberBtn" class="primary">
+      Add Member
+    </button>
+  </div>
+
+  <div id="groupError" class="error-text"></div>
+</div>
+
     <div class="settings">
       <label for="protoSelect">Protocol:</label>
       <select id="protoSelect">
@@ -71,6 +133,7 @@
       <h1 id="peerName">peer<small id="peerState"></small></h1>
       <span id="status2" class="status offline"><span class="dot"></span><span id="statusText2">Offline</span></span>
     </div>
+        <div id="groupMembersPanel" hidden></div>
     <div id="banner" class="banner">Offline - messages will be sent when you reconnect</div>
     <div id="messages"></div>
     <div class="composer">

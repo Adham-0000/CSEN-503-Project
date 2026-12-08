@@ -21,6 +21,8 @@ const {
   compareEnvelope
 } = require('../src/protocol');
 const { createChatServer } = require('../src/server');
+const { registerUser } = require('../src/auth');
+const activeClients = new Set();
 
 test('Protocol 1 (JSON): lossless encode/decode preserving seq and meta', () => {
   const input = buildEnvelope({
@@ -157,6 +159,11 @@ test('Comparison hook & telemetry: reports accurate JSON vs Pipe byte savings an
 function openClient(port) {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+    activeClients.add(ws);
+
+ws.once('close', () => {
+  activeClients.delete(ws);
+});
     const queue = [];
     const waiters = [];
 
@@ -196,6 +203,47 @@ function openClient(port) {
     ws.once('error', reject);
   });
 }
+function terminateTestClients() {
+  for (const client of activeClients) {
+    try {
+      client.terminate();
+    } catch (error) {
+      console.error('Client cleanup error:', error.message);
+    }
+  }
+
+  activeClients.clear();
+}
+
+const TEST_PASSWORD = 'ProtocolTestPassword123!';
+
+function sendTestAuth(client, username, protocol) {
+  // Create the test account if it does not already exist.
+  try {
+    registerUser(username, TEST_PASSWORD);
+  } catch (error) {
+    if (error.message !== 'Username already exists') {
+      throw error;
+    }
+  }
+
+  // Create an authentication message with a password.
+  const envelope = buildEnvelope({
+    type: 'auth',
+  
+    from: username,
+    body: username,
+    meta: {
+      protocol,
+      password: TEST_PASSWORD
+    }
+  });
+
+  const encoded = encodeOutgoingFrame(envelope, protocol);
+
+  client.ws.send(encoded.frame);
+}
+
 
 test('End-to-end server: cross-protocol messaging, live switch, dedup, offline sync, and HTTP endpoints', async () => {
   const { httpServer } = createChatServer();
@@ -207,11 +255,11 @@ test('End-to-end server: cross-protocol messaging, live switch, dedup, offline s
     const c2 = await openClient(port);
 
     // 1. Authenticate phone1 on JSON, phone2 on PIPE
-    c1.ws.send(encodeOutgoingFrame(buildEnvelope({ type: 'auth', from: 'phone1', body: 'phone1', meta: { protocol: 'json' } }), 'json').frame);
+    sendTestAuth(c1, 'phone1', 'json');
     const auth1 = await c1.nextMessage((m) => m.envelope.type === 'auth_ok');
     assert.equal(auth1.protocol, 'json');
 
-    c2.ws.send(encodeOutgoingFrame(buildEnvelope({ type: 'auth', from: 'phone2', body: 'phone2', meta: { protocol: 'pipe' } }), 'pipe').frame);
+    sendTestAuth(c2, 'phone2', 'pipe');
     const auth2 = await c2.nextMessage((m) => m.envelope.type === 'auth_ok');
     assert.equal(auth2.protocol, 'pipe');
 
@@ -255,7 +303,7 @@ test('End-to-end server: cross-protocol messaging, live switch, dedup, offline s
     assert.equal(JSON.parse(queuedAck.envelope.body).queued, true);
 
     const c2Reconnected = await openClient(port);
-    c2Reconnected.ws.send(encodeOutgoingFrame(buildEnvelope({ type: 'auth', from: 'phone2', body: 'phone2', meta: { protocol: 'pipe' } }), 'pipe').frame);
+    sendTestAuth(c2Reconnected, 'phone2', 'pipe');
     const syncedMsg = await c2Reconnected.nextMessage((m) => m.envelope.type === 'msg');
     assert.equal(syncedMsg.envelope.body, 'Caught up after reconnect!');
 
@@ -275,6 +323,7 @@ test('End-to-end server: cross-protocol messaging, live switch, dedup, offline s
     c1.ws.close();
     c2Reconnected.ws.close();
   } finally {
+    terminateTestClients();
     await new Promise((resolve) => httpServer.close(resolve));
   }
 });
@@ -322,9 +371,9 @@ test('Member 1 + Member 2 combined flow: 3 simultaneous clients, graceful discon
     const p3 = await openClient(port);
 
     // Connect 3 clients simultaneously on mixed protocols
-    p1.ws.send(encodeOutgoingFrame(buildEnvelope({ type: 'auth', from: 'phone1', body: 'phone1', meta: { protocol: 'json' } }), 'json').frame);
-    p2.ws.send(encodeOutgoingFrame(buildEnvelope({ type: 'auth', from: 'phone2', body: 'phone2', meta: { protocol: 'pipe' } }), 'pipe').frame);
-    p3.ws.send(encodeOutgoingFrame(buildEnvelope({ type: 'auth', from: 'phone3', body: 'phone3', meta: { protocol: 'json' } }), 'json').frame);
+    sendTestAuth(p1, 'phone1', 'json');
+    sendTestAuth(p2, 'phone2', 'pipe');
+    sendTestAuth(p3, 'phone3', 'json');
 
     await Promise.all([
       p1.nextMessage((m) => m.envelope.type === 'auth_ok'),
@@ -375,6 +424,7 @@ test('Member 1 + Member 2 combined flow: 3 simultaneous clients, graceful discon
     p1.ws.close();
     p2.ws.close();
   } finally {
+    terminateTestClients();
     await new Promise((resolve) => httpServer.close(resolve));
   }
 });
@@ -417,9 +467,9 @@ test('End-to-end 3-protocol live WebSocket: JSON <-> Binary <-> Pipe and live CR
   try {
     const cJson = await openClient(port);
     const cBin = await openClient(port);
-
-    cJson.ws.send(encodeOutgoingFrame(buildEnvelope({ type: 'auth', from: 'alice', body: 'alice', meta: { protocol: 'json' } }), 'json').frame);
-    cBin.ws.send(encodeOutgoingFrame(buildEnvelope({ type: 'auth', from: 'bob', body: 'bob', meta: { protocol: 'binary' } }), 'binary').frame);
+sendTestAuth(cJson, 'alice', 'json');
+    sendTestAuth(cBin, 'bob', 'binary');
+    
 
     const authJson = await cJson.nextMessage((m) => m.envelope.type === 'auth_ok');
     const authBin = await cBin.nextMessage((m) => m.envelope.type === 'auth_ok');
@@ -446,6 +496,7 @@ test('End-to-end 3-protocol live WebSocket: JSON <-> Binary <-> Pipe and live CR
     cJson.ws.close();
     cBin.ws.close();
   } finally {
+    terminateTestClients();
     await new Promise((resolve) => httpServer.close(resolve));
   }
 });
@@ -472,8 +523,8 @@ test('V1 Rubric Encapsulation & Burst: Arabic, quotes, braces, pipe, backslash, 
     const sender = await openClient(port);
     const receiver = await openClient(port);
 
-    sender.ws.send(encodeOutgoingFrame(buildEnvelope({ type: 'auth', from: 'pA', body: 'pA', meta: { protocol: 'pipe' } }), 'pipe').frame);
-    receiver.ws.send(encodeOutgoingFrame(buildEnvelope({ type: 'auth', from: 'pB', body: 'pB', meta: { protocol: 'binary' } }), 'binary').frame);
+   sendTestAuth(sender, 'pA', 'pipe');
+   sendTestAuth(receiver, 'pB', 'binary');
     await sender.nextMessage((m) => m.envelope.type === 'auth_ok');
     await receiver.nextMessage((m) => m.envelope.type === 'auth_ok');
 
@@ -503,6 +554,75 @@ test('V1 Rubric Encapsulation & Burst: Arabic, quotes, braces, pipe, backslash, 
     sender.ws.close();
     receiver.ws.close();
   } finally {
+    terminateTestClients();
     await new Promise((resolve) => httpServer.close(resolve));
   }
 });
+
+test('Group management commands: JSON, Pipe and Binary compatibility', () => {
+  const commands = [
+    buildEnvelope({
+      type: 'create_group',
+      from: 'phone1',
+      body: 'Computer Networks'
+    }),
+
+    buildEnvelope({
+      type: 'add_group_member',
+      from: 'phone1',
+      to: 'phone2',
+      room: 'group123',
+      body: ''
+    }),
+
+    buildEnvelope({
+      type: 'list_groups',
+      from: 'phone1',
+      body: ''
+    })
+  ];
+
+  // Test every command using all three protocols.
+  for (const command of commands) {
+    assert.equal(
+      validateEnvelope(command).valid,
+      true,
+      `Invalid command: ${command.type}`
+    );
+
+    for (const protocol of ['json', 'pipe', 'binary']) {
+      const encoded = encodeOutgoingFrame(command, protocol);
+      const decoded = decodeIncomingFrame(encoded.frame);
+
+      assert.equal(decoded.protocol, protocol);
+
+      assert.deepEqual(
+        decoded.envelope,
+        command,
+        `${command.type} failed using ${protocol}`
+      );
+    }
+  }
+
+  // Invalid group creation must be rejected.
+  const invalidGroup = buildEnvelope({
+    type: 'create_group',
+    from: 'phone1',
+    body: ''
+  });
+
+  assert.equal(validateEnvelope(invalidGroup).valid, false);
+
+  // Adding a member without a group ID must be rejected.
+  const invalidMember = buildEnvelope({
+    type: 'add_group_member',
+    from: 'phone1',
+    body: ''
+  });
+
+  assert.equal(validateEnvelope(invalidMember).valid, false);
+
+  console.log('PASS: Group commands work across all three protocols');
+  console.log('PASS: Invalid group commands rejected');
+});
+
