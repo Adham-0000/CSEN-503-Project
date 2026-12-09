@@ -111,11 +111,20 @@ function ensureGroupChat(groupId) {
   function setConn(next) {
     conn = next;
     const text = { online: 'Connected', connecting: 'Connecting...', offline: 'Offline' }[next];
-    for (const [pill, label] of [['status', 'statusText'], ['status2', 'statusText2']]) {
-      $(pill).className = `status ${next}`;
-      $(label).textContent = text;
+    if ($('status')) $('status').className = `status-dot ${next}`;
+    if ($('statusText')) $('statusText').textContent = text;
+    if ($('rttDot')) $('rttDot').className = `status-dot ${next}`;
+    if ($('chatStatusDot')) $('chatStatusDot').className = `status-dot ${next}`;
+    if ($('status2')) $('status2').className = `status-dot ${next} sr-only`;
+    if ($('statusText2')) $('statusText2').textContent = text;
+    const banner = $('banner');
+    if (banner) {
+      banner.textContent =
+        next === 'connecting'
+          ? 'Reconnecting to server \u2014 messages will send automatically...'
+          : 'Offline \u2014 messages will be sent when you reconnect';
+      banner.classList.toggle('show', next !== 'online' && (activePeer !== null || activeGroupId !== null));
     }
-    $('banner').classList.toggle('show', next !== 'online' && activePeer !== null);
     renderPeerHeader();
   }
 
@@ -345,6 +354,13 @@ function sendCurrent() {
 case 'auth_ok': {
   authPending = false;
 
+  // Adopt the canonical username returned by the server (e.g. Phone1 vs phone1).
+  if (typeof envelope.to === 'string' && envelope.to.trim()) {
+    me = envelope.to.trim();
+    if ($('meName')) $('meName').textContent = me;
+    try { localStorage.setItem('csen503:lastUser', me); } catch (_) {}
+  }
+
   // Save the session token returned by the server.
   const token = envelope.meta?.sessionToken;
 
@@ -370,6 +386,7 @@ case 'auth_ok': {
   saveState();
   setConn('online');
   startHeartbeat();
+  sendPing();
   renderSettings();
 
   resendPending();
@@ -511,6 +528,15 @@ case 'history_res':
     state.groups = data;
     if (selectedGroupId && !state.groups.some(g => (g.group_id || g.groupId) === selectedGroupId)) {
       selectedGroupId = null;
+    }
+    if (!selectedGroupId && state.groups.length > 0) {
+      selectedGroupId = state.groups[0].group_id || state.groups[0].groupId;
+    }
+    const selGroup = state.groups.find(g => (g.group_id || g.groupId) === selectedGroupId);
+    if ($('groupMember')) {
+      $('groupMember').placeholder = selGroup
+        ? `Add member to ${selGroup.group_name || selGroup.groupName}...`
+        : 'Add member to selected group...';
     }
     saveState();
     renderGroups();
@@ -858,7 +884,7 @@ function receiveAllPrivateHistory(env) {
 
 
   function receiveMessage(env) {
-    if (!env.from || env.to !== me) return;
+    if (!env.from || !env.to || !me || env.to.toLowerCase() !== me.toLowerCase()) return;
     // Two layers of duplicate protection: in-memory filter + the saved log (survives refresh).
     if (dedup.checkAndRecord(env.id) || findMessage(env.id)) return;
     const c = ensureContact(env.from);
@@ -877,9 +903,11 @@ function receiveAllPrivateHistory(env) {
     const peers = Object.keys(state.contacts).sort((a, b) => lastTs(b) - lastTs(a));
     if (!peers.length) {
       const li = document.createElement('li');
-      li.className = 'empty'; li.style.display = 'block'; li.style.cursor = 'default';
+      li.className = 'empty';
       li.textContent = 'No chats yet. Type a username above, or tap someone who is online.';
-      list.appendChild(li); return;
+      list.appendChild(li);
+      updateTabBadges();
+      return;
     }
     for (const peer of peers) {
       const c = state.contacts[peer];
@@ -905,7 +933,24 @@ function receiveAllPrivateHistory(env) {
       li.append(av, main, side);
       list.appendChild(li);
     }
+    updateTabBadges();
   }
+
+function updateTabBadges() {
+  const directUnread = Object.values(state.contacts).reduce((sum, c) => sum + (Number(c.unread) || 0), 0);
+  const groupsUnread = Object.values(state.groupChats).reduce((sum, g) => sum + (Number(g.unread) || 0), 0);
+
+  const dEl = $('directUnreadDot');
+  if (dEl) {
+    dEl.hidden = directUnread <= 0;
+    dEl.textContent = directUnread > 99 ? '99+' : String(directUnread);
+  }
+  const gEl = $('groupsUnreadDot');
+  if (gEl) {
+    gEl.hidden = groupsUnread <= 0;
+    gEl.textContent = groupsUnread > 99 ? '99+' : String(groupsUnread);
+  }
+}
 
 function renderGroups() {
   const list = $('groups');
@@ -914,61 +959,63 @@ function renderGroups() {
   if (!state.groups.length) {
     const empty = document.createElement('li');
     empty.className = 'empty';
-    empty.textContent = 'No groups yet. Create your first group.';
+    empty.textContent = 'No groups yet. Create your first group above.';
     list.appendChild(empty);
+    updateTabBadges();
     return;
   }
 
   for (const group of state.groups) {
     const groupId = group.group_id || group.groupId;
+    const groupName = group.group_name || group.groupName || 'Group';
     const li = document.createElement('li');
     li.className = 'group-row';
-
-    const topRow = document.createElement('div');
-    topRow.style.display = 'flex';
-    topRow.style.alignItems = 'center';
-    topRow.style.justifyContent = 'space-between';
-    topRow.style.gap = '10px';
-
-    const name = document.createElement('strong');
-    name.textContent = group.group_name || group.groupName;
-
-    topRow.appendChild(name);
-
-    const chat = groupId ? ensureGroupChat(groupId) : null;
-    const unread = Number(chat?.unread || 0);
-
-    if (unread > 0) {
-      const badge = document.createElement('span');
-      badge.textContent = unread > 99 ? '99+' : String(unread);
-      badge.style.background = '#0f766e';
-      badge.style.color = 'white';
-      badge.style.borderRadius = '50%';
-      badge.style.minWidth = '22px';
-      badge.style.height = '22px';
-      badge.style.display = 'inline-flex';
-      badge.style.alignItems = 'center';
-      badge.style.justifyContent = 'center';
-      badge.style.fontSize = '12px';
-      badge.style.fontWeight = 'bold';
-
-      topRow.appendChild(badge);
-    }
-
-    const details = document.createElement('small');
-    details.textContent =
-      `${group.member_count ?? group.members?.length ?? 1} members`;
-
-    li.append(topRow, details);
-
     li.classList.toggle('selected', selectedGroupId === groupId);
 
+    const av = document.createElement('div');
+    av.className = 'avatar';
+    av.textContent = initial(groupName);
+
+    const main = document.createElement('div');
+    main.className = 'c-main';
+
+    const name = document.createElement('div');
+    name.className = 'c-name';
+    name.textContent = groupName;
+
+    const count = group.member_count ?? group.members?.length ?? 1;
+    const roleLabel = group.role ? ` \u00B7 ${group.role}` : '';
+    const details = document.createElement('div');
+    details.className = 'c-last';
+    details.textContent = `${count} ${count === 1 ? 'member' : 'members'}${roleLabel}`;
+
+    main.append(name, details);
+
+    const side = document.createElement('div');
+    side.className = 'c-side';
+    const chat = groupId ? ensureGroupChat(groupId) : null;
+    const lastMsg = chat?.msgs?.[chat.msgs.length - 1];
+    if (lastMsg) {
+      const ts = document.createElement('span');
+      ts.textContent = hhmm(lastMsg.ts);
+      side.appendChild(ts);
+    }
+    const unread = Number(chat?.unread || 0);
+    if (unread > 0) {
+      const badge = document.createElement('div');
+      badge.className = 'badge';
+      badge.textContent = unread > 99 ? '99+' : String(unread);
+      side.appendChild(badge);
+    }
+
+    li.append(av, main, side);
     li.onclick = () => {
       openGroup(group);
     };
 
     list.appendChild(li);
   }
+  updateTabBadges();
 }
 
 // Request the groups belonging to the authenticated user.
@@ -1064,40 +1111,50 @@ function removeMemberFromGroup(groupId, username) {
     const others = onlineUsers.filter((u) => u !== me);
     const row = $('onlineRow');
     row.textContent = '';
-    row.append(others.length ? 'Online now: ' : 'Online now: nobody else yet');
+    if (!others.length) {
+      row.textContent = 'Nobody else online yet';
+      return;
+    }
     for (const u of others) {
-      const chip = document.createElement('span');
-      chip.className = 'chip'; chip.textContent = u; chip.onclick = () => openChat(u);
-      row.appendChild(chip);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'online-user';
+      btn.onclick = () => openChat(u);
+
+      const av = document.createElement('div');
+      av.className = 'avatar on';
+      av.textContent = initial(u);
+
+      const lbl = document.createElement('span');
+      lbl.className = 'online-user-name';
+      lbl.textContent = u;
+
+      btn.append(av, lbl);
+      row.appendChild(btn);
     }
   }
 
- 
 function renderPeerHeader() {
+  if ($('chatProtoLabel')) {
+    $('chatProtoLabel').textContent = PROTO_LABEL[state.protocol] || state.protocol;
+  }
+
   if (activeGroupId) {
     const group = state.groups.find(
       g => (g.group_id || g.groupId) === activeGroupId
     );
+    const count = group?.member_count ?? ensureGroupChat(activeGroupId).members?.length ?? 1;
 
-    const header = $('peerName');
-
-    header.textContent =
+    $('peerName').textContent =
       group?.group_name || group?.groupName || 'Group Chat';
-
-    const small = document.createElement('small');
-    small.id = 'peerState';
-
-    small.textContent =
-      `${group?.member_count ?? 1} members`;
-
-    header.appendChild(small);
+    $('peerState').textContent =
+      `${count} ${count === 1 ? 'member' : 'members'} \u00B7 ${conn === 'online' ? 'Online' : 'Offline'}`;
     return;
   }
 
   if (!activePeer) return;
 
-  $('peerName').firstChild.nodeValue = activePeer;
-
+  $('peerName').textContent = activePeer;
   $('peerState').textContent =
     onlineUsers.includes(activePeer)
       ? 'online'
@@ -1106,7 +1163,6 @@ function renderPeerHeader() {
 
   const TICKS = { pending: ['\u{1F552}', 'Waiting to send'], sent: ['\u2713', 'Sent to server'], delivered: ['\u2713\u2713', 'Delivered'] };
 
-  
 function renderMessages() {
   const box = $('messages');
 
@@ -1124,46 +1180,59 @@ function renderMessages() {
   }
 
   for (const m of messages) {
-    const b = document.createElement('div');
+    const isOut = m.dir === 'out';
+    const row = document.createElement('div');
+    row.className = 'msg-row ' + (isOut ? 'out' : 'in');
 
-    b.className =
-      'bubble' + (m.dir === 'out' ? ' mine' : '');
+    if (isOut) {
+      const bubble = document.createElement('div');
+      bubble.className = 'bubble mine';
 
-    const text = document.createElement('div');
-    text.textContent = m.body;
+      const text = document.createElement('div');
+      text.textContent = m.body;
 
-    const meta = document.createElement('div');
-    meta.className = 'meta';
+      const meta = document.createElement('div');
+      meta.className = 'bubble-meta';
 
-    // Show the sender's name in group conversations.
-    if (activeGroupId) {
-      const sender = document.createElement('strong');
-      sender.textContent =
-        m.from === me ? 'You' : m.from;
+      const time = document.createElement('span');
+      time.textContent = hhmm(m.ts);
+      meta.appendChild(time);
 
-      meta.appendChild(sender);
-    }
-
-    const time = document.createElement('span');
-    time.textContent = hhmm(m.ts);
-
-    meta.appendChild(time);
-
-    if (m.dir === 'out') {
-      const [sym, label] =
-        TICKS[m.status] || TICKS.pending;
-
+      const [sym, label] = TICKS[m.status] || TICKS.pending;
       const tick = document.createElement('span');
-
-      tick.className = 'tick ' + m.status;
+      tick.className = 'tick ' + (m.status || 'pending');
       tick.textContent = sym;
       tick.title = label;
-
       meta.appendChild(tick);
+
+      bubble.append(text, meta);
+      row.appendChild(bubble);
+    } else {
+      const senderName = m.from || activePeer || '?';
+      const av = document.createElement('div');
+      av.className = 'msg-avatar';
+      av.textContent = initial(senderName);
+
+      const col = document.createElement('div');
+      col.className = 'msg-col';
+
+      const header = document.createElement('div');
+      header.className = 'msg-sender-line';
+      const sName = document.createElement('strong');
+      sName.textContent = senderName;
+      const sTime = document.createElement('span');
+      sTime.textContent = hhmm(m.ts);
+      header.append(sName, sTime);
+
+      const bubble = document.createElement('div');
+      bubble.className = 'bubble theirs';
+      bubble.textContent = m.body;
+
+      col.append(header, bubble);
+      row.append(av, col);
     }
 
-    b.append(text, meta);
-    box.appendChild(b);
+    box.appendChild(row);
   }
 
   if (stick) {
@@ -1171,10 +1240,24 @@ function renderMessages() {
   }
 }
 
+  function syncProtoPills(groupId, activeProto) {
+    const grp = $(groupId);
+    if (!grp) return;
+    for (const btn of grp.querySelectorAll('.proto-pill')) {
+      const isAct = btn.dataset.proto === activeProto;
+      btn.classList.toggle('active', isAct);
+      btn.setAttribute('aria-checked', String(isAct));
+    }
+  }
 
   function renderSettings() {
     $('protoSelect').value = state.protocol;
-    $('meProto').textContent = `using ${PROTO_LABEL[state.protocol]} protocol`;
+    $('loginProto').value = state.protocol;
+    syncProtoPills('inboxProtoGroup', state.protocol);
+    syncProtoPills('loginProtoGroup', state.protocol);
+    if ($('chatProtoLabel')) {
+      $('chatProtoLabel').textContent = PROTO_LABEL[state.protocol] || state.protocol;
+    }
   }
 
   // ------------------------------------------------------------- navigation
@@ -1184,8 +1267,7 @@ function renderMessages() {
     activeGroupId = null;
     const c = ensureContact(peer);
     c.unread = 0; saveState();
-    $('peerName').textContent = peer;
-    const small = document.createElement('small'); small.id = 'peerState'; $('peerName').appendChild(small);
+    renderContacts();
     show('chat');
     renderGroupMembers();
     renderPeerHeader(); setConn(conn);
@@ -1195,6 +1277,7 @@ function renderMessages() {
       requestPrivateHistory(peer);
     }
   }
+
 function renderGroupMembers() {
   const panel = $('groupMembersPanel');
 
@@ -1212,7 +1295,8 @@ function renderGroupMembers() {
   panel.hidden = false;
   panel.innerHTML = '';
 
-  const heading = document.createElement('strong');
+  const heading = document.createElement('span');
+  heading.className = 'members-heading';
   heading.textContent = `Members (${members.length})`;
   panel.appendChild(heading);
 
@@ -1230,11 +1314,14 @@ function renderGroupMembers() {
     const username = document.createElement('strong');
     username.textContent = member.username || 'Unknown';
 
+    const sep = document.createElement('span');
+    sep.className = 'member-sep';
+    sep.textContent = '\u00B7';
+
     const role = document.createElement('small');
     role.textContent = member.role || 'member';
 
-    item.appendChild(username);
-    item.appendChild(role);
+    item.append(username, sep, role);
 
     if (isAdmin && member.username && member.username !== me && member.username !== creator) {
       const removeBtn = document.createElement('button');
@@ -1251,7 +1338,53 @@ function renderGroupMembers() {
   });
 
   panel.appendChild(memberList);
+
+  if (isAdmin) {
+    const addRow = document.createElement('div');
+    addRow.className = 'inline-add-member';
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'inline-add-input';
+    input.placeholder = 'Add member username...';
+    input.maxLength = 64;
+    input.autocomplete = 'off';
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'inline-add-btn';
+    btn.textContent = 'Add';
+
+    const submitAdd = () => {
+      const target = input.value.trim();
+      if (!SAFE_ID.test(target)) {
+        toast('Enter a valid username.');
+        return;
+      }
+      if (conn !== 'online') {
+        toast('Not connected to the server.');
+        return;
+      }
+      const sent = sendEnvelope(Proto.buildEnvelope({
+        type: 'add_group_member',
+        from: me,
+        to: target,
+        room: activeGroupId,
+        body: ''
+      }));
+      if (sent) input.value = '';
+    };
+
+    btn.onclick = submitAdd;
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') submitAdd();
+    });
+
+    addRow.append(input, btn);
+    panel.appendChild(addRow);
+  }
 }
+
 function openGroup(group) {
   const groupId = group.group_id || group.groupId;
 
@@ -1270,20 +1403,9 @@ function openGroup(group) {
   saveState();
   renderGroups();
 
-  const groupName =
-    group.group_name || group.groupName || 'Group Chat';
-
-  $('peerName').textContent = groupName;
-
-  const small = document.createElement('small');
-  small.id = 'peerState';
-  small.textContent =
-    `${group.member_count ?? group.members?.length ?? 1} members`;
-
-  $('peerName').appendChild(small);
-
   show('chat');
   renderGroupMembers();
+  renderPeerHeader();
   setConn(conn);
   renderMessages();
 
@@ -1370,9 +1492,7 @@ function login(mode = 'login') {
 
   saveState();
 
-  $('meName').firstChild
-    ? ($('meName').firstChild.nodeValue = me)
-    : null;
+  $('meName').textContent = me;
 
   renderSettings();
   renderContacts();
@@ -1392,11 +1512,7 @@ function resumeSession(username, token, preferredProtocol) {
   }
 
   me = username;
-  const meName = $('meName');
-
-if (meName.firstChild) {
-  meName.firstChild.nodeValue = username;
-}
+  $('meName').textContent = username;
   leaving = false;
   attempt = 0;
 
@@ -1437,16 +1553,82 @@ authPending = false;
   }
 
   // ----------------------------------------------------------------- wiring
+let uiAuthMode = 'login';
+function setAuthUiMode(mode) {
+  uiAuthMode = mode === 'register' ? 'register' : 'login';
+  const isReg = uiAuthMode === 'register';
+  $('authTitle').textContent = isReg ? 'Create account' : 'Welcome back';
+  $('authSubtitle').textContent = isReg
+    ? 'Register a new CSEN 503 team account'
+    : 'Log in to your CSEN 503 team account';
+  $('loginBtn').hidden = isReg;
+  $('registerBtn').hidden = !isReg;
+  $('authSwitchPrompt').textContent = isReg ? 'Already have an account?' : "Don't have an account?";
+  $('authSwitchBtn').textContent = isReg ? 'Log in' : 'Sign up';
+  $('loginError').textContent = '';
+}
+
+$('authSwitchBtn').onclick = () => setAuthUiMode(uiAuthMode === 'login' ? 'register' : 'login');
+
+$('togglePasswordBtn').onclick = () => {
+  const pw = $('password');
+  const showing = pw.type === 'text';
+  pw.type = showing ? 'password' : 'text';
+  $('togglePasswordText').textContent = showing ? 'Show' : 'Hide';
+  $('togglePasswordBtn').setAttribute('aria-label', showing ? 'Show password' : 'Hide password');
+};
+
+function setInboxTab(tab) {
+  const isDirect = tab === 'direct';
+  $('tabDirect').classList.toggle('active', isDirect);
+  $('tabDirect').setAttribute('aria-selected', String(isDirect));
+  $('tabGroups').classList.toggle('active', !isDirect);
+  $('tabGroups').setAttribute('aria-selected', String(!isDirect));
+  $('directPanel').hidden = !isDirect;
+  $('groupsPanel').hidden = isDirect;
+}
+
+$('tabDirect').onclick = () => setInboxTab('direct');
+$('tabGroups').onclick = () => setInboxTab('groups');
+
+function switchProtocol(next) {
+  const normalized = Proto.normalizeProtocol(next);
+  $('protoSelect').value = normalized;
+  $('loginProto').value = normalized;
+  syncProtoPills('loginProtoGroup', normalized);
+  if (conn !== 'online') {
+    state.protocol = normalized;
+    saveState();
+    renderSettings();
+    return;
+  }
+  sendEnvelope(Proto.createProtocolSwitch(me, normalized));
+}
+
+$('loginProtoGroup').addEventListener('click', (e) => {
+  const btn = e.target.closest('.proto-pill');
+  if (!btn) return;
+  const p = Proto.normalizeProtocol(btn.dataset.proto);
+  $('loginProto').value = p;
+  syncProtoPills('loginProtoGroup', p);
+});
+
+$('inboxProtoGroup').addEventListener('click', (e) => {
+  const btn = e.target.closest('.proto-pill');
+  if (!btn) return;
+  switchProtocol(btn.dataset.proto);
+});
+
 $('loginBtn').onclick = () => login('login');
 
 $('registerBtn').onclick = () => login('register');
 
 $('username').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') login('login');
+  if (e.key === 'Enter') login(uiAuthMode);
 });
 
 $('password').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') login('login');
+  if (e.key === 'Enter') login(uiAuthMode);
 });
   $('logoutBtn').onclick = logout;
   $('createGroupBtn').onclick = createGroupFromInput;
@@ -1492,7 +1674,9 @@ try {
   const p = localStorage.getItem('csen503:lastProto');
 
   if (p) {
-    $('loginProto').value = p;
+    const norm = Proto.normalizeProtocol(p);
+    $('loginProto').value = norm;
+    syncProtoPills('loginProtoGroup', norm);
   }
 
   if (u) {

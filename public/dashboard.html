@@ -3,24 +3,30 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>CSEN 503 — Live Server Metrics &amp; Protocol Dashboard</title>
+  <meta name="theme-color" content="#F7F5F0" />
+  <title>CSEN 503 — Live Server Metrics</title>
   <style>
     :root {
-      --bg: #0e1514;
-      --surface: #16201f;
-      --border: #25332f;
-      --text: #e8f0ee;
-      --muted: #8fa19d;
-      --accent: #14b8a6;
-      --ok: #4ade80;
+      --bg: #F7F5F0;
+      --surface: #FFFFFF;
+      --sand: #EDE7DC;
+      --border: #E6E0D6;
+      --border-soft: #EFECE6;
+      --text: #1A1917;
+      --muted: #78716C;
+      --accent: #C85A32;
+      --ok: #3A7D5C;
+      --danger: #C53B3B;
+      --shadow-sm: 0 1px 3px rgba(26, 25, 23, 0.06);
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      padding: 20px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 28px 20px;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
       background: var(--bg);
       color: var(--text);
+      -webkit-font-smoothing: antialiased;
     }
     .wrap { max-width: 960px; margin: 0 auto; }
     header {
@@ -28,68 +34,139 @@
       align-items: center;
       justify-content: space-between;
       flex-wrap: wrap;
-      gap: 12px;
-      margin-bottom: 20px;
+      gap: 14px;
+      padding-bottom: 18px;
+      margin-bottom: 22px;
+      border-bottom: 1px solid var(--border);
     }
-    h1 { margin: 0; font-size: 22px; }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand-icon {
+      width: 28px;
+      height: 28px;
+      color: var(--accent);
+      flex: none;
+    }
+    h1 {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .sub {
+      font-size: 13px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
     .pill {
       display: inline-flex;
       align-items: center;
       gap: 8px;
-      padding: 6px 12px;
+      padding: 7px 14px;
       border-radius: 999px;
       background: var(--surface);
       border: 1px solid var(--border);
+      box-shadow: var(--shadow-sm);
       font-size: 13px;
-      color: var(--muted);
+      font-weight: 500;
+      color: var(--text);
     }
     .dot {
-      width: 9px;
-      height: 9px;
+      width: 8px;
+      height: 8px;
       border-radius: 50%;
       background: var(--ok);
     }
     .grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-      gap: 12px;
-      margin-bottom: 20px;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 14px;
+      margin-bottom: 22px;
     }
     .card {
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 16px;
+      border-radius: 16px;
+      padding: 18px;
+      box-shadow: var(--shadow-sm);
     }
-    .label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
-    .val { font-size: 28px; font-weight: 700; margin-top: 6px; color: var(--accent); }
-    .sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+    .label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .val {
+      font-size: 30px;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      margin-top: 6px;
+      color: var(--accent);
+    }
+    .card .sub { margin-top: 6px; }
+    .table-wrap {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      overflow-x: auto;
+      box-shadow: var(--shadow-sm);
+    }
     table {
       width: 100%;
       border-collapse: collapse;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      overflow: hidden;
     }
     th, td {
-      padding: 12px 14px;
+      padding: 14px 16px;
       text-align: left;
-      border-bottom: 1px solid var(--border);
+      border-bottom: 1px solid var(--border-soft);
       font-size: 14px;
     }
-    th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; }
+    th {
+      background: var(--sand);
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
     tr:last-child td { border-bottom: 0; }
-    a { color: var(--accent); text-decoration: none; }
+    .proto-tag {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--sand);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    a {
+      color: var(--accent);
+      font-weight: 600;
+      text-decoration: none;
+    }
     a:hover { text-decoration: underline; }
   </style>
 </head>
 <body>
   <div class="wrap">
     <header>
-      <div>
-        <h1>CSEN 503 — Live Server Metrics</h1>
-        <div class="sub">Auto-updates every 1 second without reload &middot; <a href="/">Open Chat UI</a></div>
+      <div class="brand">
+        <svg class="brand-icon" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+          <circle cx="7" cy="7" r="2.5" stroke="currentColor" stroke-width="1.8" />
+          <circle cx="21" cy="7" r="2.5" stroke="currentColor" stroke-width="1.8" />
+          <circle cx="7" cy="21" r="2.5" stroke="currentColor" stroke-width="1.8" />
+          <path d="M9.2 8.4L14 12M18.8 8.4L14 12M9.2 19.6L14 15.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          <rect x="13" y="13.5" width="10.5" height="8" rx="2.2" stroke="currentColor" stroke-width="1.8" />
+          <path d="M16 21.5L14.2 24V21.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <div>
+          <h1>CSEN 503 &mdash; Live Server Metrics</h1>
+          <div class="sub">Auto-updates every 1 second without reload &middot; <a href="/">Open Chat UI</a></div>
+        </div>
       </div>
       <div class="pill"><span class="dot" id="dot"></span><span id="status">Live</span></div>
     </header>
@@ -117,19 +194,21 @@
       </div>
     </div>
 
-    <table>
-      <thead>
-        <tr>
-          <th>Protocol</th>
-          <th>Total Frames</th>
-          <th>Inbound</th>
-          <th>Outbound</th>
-          <th>Avg Frame Size</th>
-          <th>Avg Encode / Decode</th>
-        </tr>
-      </thead>
-      <tbody id="protoBody"></tbody>
-    </table>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Protocol</th>
+            <th>Total Frames</th>
+            <th>Inbound</th>
+            <th>Outbound</th>
+            <th>Avg Frame Size</th>
+            <th>Avg Encode / Decode</th>
+          </tr>
+        </thead>
+        <tbody id="protoBody"></tbody>
+      </table>
+    </div>
   </div>
 
   <script>
@@ -158,20 +237,20 @@
         const rows = ['json', 'pipe', 'binary'].map((key) => {
           const s = p.protocols?.[key] || {};
           return `<tr>
-            <td><strong>${key.toUpperCase()}</strong></td>
+            <td><span class="proto-tag">${key.toUpperCase()}</span></td>
             <td>${s.totalFrames ?? 0}</td>
             <td>${s.inboundFrames ?? 0}</td>
             <td>${s.outboundFrames ?? 0}</td>
-            <td>${s.avgBytes ?? 0} B</td>
+            <td>${s.avgFrameBytes ?? 0} B</td>
             <td>${s.avgEncodeMs ?? 0} ms / ${s.avgDecodeMs ?? 0} ms</td>
           </tr>`;
         });
         $('protoBody').innerHTML = rows.join('');
         $('status').textContent = 'Live · ' + new Date().toLocaleTimeString();
-        $('dot').style.background = '#4ade80';
+        $('dot').style.background = '#3A7D5C';
       } catch (err) {
         $('status').textContent = 'Disconnected';
-        $('dot').style.background = '#f87171';
+        $('dot').style.background = '#C53B3B';
       }
     }
     refresh();

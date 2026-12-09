@@ -35,6 +35,8 @@ function ensureUserExists(username) {
   if (!user) {
     throw new Error(`User "${username}" does not exist`);
   }
+
+  return user.username;
 }
 
 function ensureGroupExists(groupId) {
@@ -134,12 +136,12 @@ function createGroup(creator, groupName, initialMembers = []) {
 // Add a member (only an admin can do this).
 function addGroupMember(groupId, admin, newMember) {
   const cleanAdmin = validateUsername(admin);
-  const cleanMember = validateUsername(newMember);
+  const cleanMemberInput = validateUsername(newMember);
 
   return db.transaction(() => {
     ensureGroupExists(groupId);
     ensureAdmin(groupId, cleanAdmin);
-    ensureUserExists(cleanMember);
+    const cleanMember = ensureUserExists(cleanMemberInput);
 
     const alreadyMember = db.prepare(`
       SELECT 1
@@ -165,19 +167,24 @@ function addGroupMember(groupId, admin, newMember) {
 // Remove a member (only an admin can do this).
 function removeGroupMember(groupId, admin, targetMember) {
   const cleanAdmin = validateUsername(admin);
-  const cleanTarget = validateUsername(targetMember);
+  const cleanTargetInput = validateUsername(targetMember);
 
   return db.transaction(() => {
     const group = ensureGroupExists(groupId);
     ensureAdmin(groupId, cleanAdmin);
 
-    if (cleanTarget === group.created_by) {
+    const targetRow = db.prepare(
+      'SELECT username FROM users WHERE username = ?'
+    ).get(cleanTargetInput);
+    const cleanTarget = targetRow ? targetRow.username : cleanTargetInput;
+
+    if (cleanTarget.toLowerCase() === group.created_by.toLowerCase()) {
       throw new Error('The group creator cannot be removed');
     }
 
     const result = db.prepare(`
       DELETE FROM group_members
-      WHERE group_id = ? AND username = ?
+      WHERE group_id = ? AND username = ? COLLATE NOCASE
     `).run(groupId, cleanTarget);
 
     return result.changes > 0;

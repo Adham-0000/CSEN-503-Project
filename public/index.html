@@ -3,146 +3,246 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#0f766e" />
+  <meta name="theme-color" content="#F7F5F0" />
   <title>CSEN 503 Chat</title>
-  <!--
-    Member 3 - Mobile chat UI.
-    Talks to the server over one WebSocket using the shared protocol library
-    (/protocol-client.js, written by Member 2). Features:
-      * one separate chat log per contact, saved in localStorage (survives refresh)
-      * connection indicator + automatic reconnect with back-off
-      * outbox: unsent messages are re-sent after reconnect (same id -> server de-duplicates)
-      * every incoming id is checked against the saved log (no duplicates on screen)
-      * heartbeat ping to detect dead connections (phones that sleep / change Wi-Fi)
-  -->
   <link rel="stylesheet" href="/chat.css" />
 </head>
 <body>
 <div id="app">
 
- 
-<!-- Screen 1: Registration and Login -->
-<section id="login" class="screen active">
-  <h1>CSEN 503 Chat</h1>
-  <p>Log in to your account or create a new account to start chatting.</p>
+  <!-- Screen 1: Login & Registration -->
+  <section id="login" class="screen active">
+    <div class="auth-brand-bar">
+      <div class="brand-lockup">
+        <svg class="brand-icon" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+          <circle cx="7" cy="7" r="2.5" stroke="currentColor" stroke-width="1.8" />
+          <circle cx="21" cy="7" r="2.5" stroke="currentColor" stroke-width="1.8" />
+          <circle cx="7" cy="21" r="2.5" stroke="currentColor" stroke-width="1.8" />
+          <path d="M9.2 8.4L14 12M18.8 8.4L14 12M9.2 19.6L14 15.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          <rect x="13" y="13.5" width="10.5" height="8" rx="2.2" stroke="currentColor" stroke-width="1.8" />
+          <path d="M16 21.5L14.2 24V21.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span class="brand-name">CSEN 503</span>
+      </div>
+    </div>
 
-  <div class="field">
-    <label for="username">Username</label>
-    <input
-      id="username"
-      class="input"
-      autocomplete="username"
-      autocapitalize="none"
-      autocorrect="off"
-      spellcheck="false"
-      maxlength="32"
-      placeholder="e.g. phone1"
-    />
-  </div>
+    <div class="auth-body">
+      <div class="auth-heading">
+        <h1 id="authTitle">Welcome back</h1>
+        <p id="authSubtitle">Log in to your CSEN 503 team account</p>
+      </div>
 
-  <div class="field">
-    <label for="password">Password</label>
-    <input
-      id="password"
-      class="input"
-      type="password"
-      autocomplete="current-password"
-      minlength="8"
-      maxlength="128"
-      placeholder="Enter your password"
-    />
-  </div>
+      <div class="auth-form">
+        <div class="field">
+          <label for="username">Username</label>
+          <input
+            id="username"
+            class="input"
+            autocomplete="username"
+            autocapitalize="none"
+            autocorrect="off"
+            spellcheck="false"
+            maxlength="32"
+            placeholder="Enter your username..."
+          />
+        </div>
 
-  <div class="field">
-    <label for="loginProto">Wire protocol</label>
-    <select id="loginProto" class="input">
-      <option value="json">Protocol 1 - JSON</option>
-      <option value="pipe">Protocol 2 - Pipe-delimited</option>
-      <option value="binary">Protocol 3 - Binary + CRC-32</option>
-    </select>
-  </div>
+        <div class="field">
+          <label for="password">Password</label>
+          <div class="password-wrap">
+            <input
+              id="password"
+              class="input"
+              type="password"
+              autocomplete="current-password"
+              minlength="8"
+              maxlength="128"
+              placeholder="Enter your password"
+            />
+            <button id="togglePasswordBtn" type="button" class="toggle-pw-btn" aria-label="Show password">
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <path d="M2.5 10C4.2 6.8 6.9 5.2 10 5.2C13.1 5.2 15.8 6.8 17.5 10C15.8 13.2 13.1 14.8 10 14.8C6.9 14.8 4.2 13.2 2.5 10Z" stroke="currentColor" stroke-width="1.5" />
+                <circle cx="10" cy="10" r="2.3" stroke="currentColor" stroke-width="1.5" />
+              </svg>
+              <span id="togglePasswordText">Show</span>
+            </button>
+          </div>
+        </div>
 
-  <div id="loginError" class="error-text"></div>
+        <div id="loginError" class="error-text" role="alert"></div>
 
-  <button id="loginBtn" class="primary">Log in</button>
-  <button id="registerBtn" class="primary">Create account</button>
-</section>
+        <button id="loginBtn" type="button" class="primary auth-cta">Log In</button>
+        <button id="registerBtn" type="button" class="primary auth-cta" hidden>Create Account</button>
 
-  <!-- Screen 2: list of chats -->
+        <div class="auth-switch">
+          <span id="authSwitchPrompt">Don't have an account?</span>
+          <button id="authSwitchBtn" type="button" class="text-link">Sign up</button>
+        </div>
+      </div>
+
+      <div class="auth-proto-wrap">
+        <div class="proto-pill-group" id="loginProtoGroup" role="radiogroup" aria-label="Wire protocol">
+          <button type="button" class="proto-pill active" data-proto="json">JSON</button>
+          <span class="proto-dot">&middot;</span>
+          <button type="button" class="proto-pill" data-proto="pipe">Pipe</button>
+          <span class="proto-dot">&middot;</span>
+          <button type="button" class="proto-pill" data-proto="binary">Binary</button>
+        </div>
+        <select id="loginProto" class="sr-only" aria-label="Wire protocol">
+          <option value="json">JSON</option>
+          <option value="pipe">Pipe</option>
+          <option value="binary">Binary</option>
+        </select>
+      </div>
+    </div>
+  </section>
+
+  <!-- Screen 2: Inbox (Direct & Groups) -->
   <section id="list" class="screen">
-    <div class="bar">
-      <h1 id="meName">me<small id="meProto"></small></h1>
-      <span id="status" class="status offline"><span class="dot"></span><span id="statusText">Offline</span></span>
-      <button id="logoutBtn" class="icon-btn" title="Log out" aria-label="Log out">&#x23FB;</button>
+    <header class="inbox-header">
+      <div class="inbox-title-block">
+        <h1>Messages</h1>
+        <div class="inbox-subline">
+          <span id="status" class="status-dot offline" aria-hidden="true"></span>
+          <span id="meName">me</span>
+          <span class="sep">&middot;</span>
+          <span id="statusText">Offline</span>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="logoutBtn" type="button" class="icon-btn" title="Log out" aria-label="Log out">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M15 4H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M11 12h9m0 0-3-3m3 3-3 3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="segmented-wrap">
+      <div class="segmented" role="tablist" aria-label="Conversation type">
+        <button id="tabDirect" type="button" class="seg-btn active" role="tab" aria-selected="true">
+          <span>Direct</span>
+          <span id="directUnreadDot" class="tab-badge" hidden></span>
+        </button>
+        <button id="tabGroups" type="button" class="seg-btn" role="tab" aria-selected="false">
+          <span>Groups</span>
+          <span id="groupsUnreadDot" class="tab-badge" hidden></span>
+        </button>
+      </div>
     </div>
-    <div class="newchat">
-      <input id="newPeer" class="input" placeholder="Start chat with username" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="32" />
-      <button id="newPeerBtn" class="primary">Chat</button>
+
+    <!-- Direct Panel -->
+    <div id="directPanel" class="tab-panel active">
+      <div class="online-section">
+        <div class="section-label">Online now</div>
+        <div class="online-strip" id="onlineRow">Nobody else online yet</div>
+      </div>
+
+      <div class="pill-composer-wrap">
+        <div class="pill-input-bar">
+          <input
+            id="newPeer"
+            class="pill-input"
+            placeholder="Start chat with username..."
+            autocomplete="off"
+            autocapitalize="none"
+            spellcheck="false"
+            maxlength="32"
+          />
+          <button id="newPeerBtn" type="button" class="pill-action">Chat</button>
+        </div>
+      </div>
+
+      <ul id="contacts" class="conv-list"></ul>
     </div>
-    <div class="online-row" id="onlineRow">Online now: nobody else yet</div>
-    <ul id="contacts"></ul>
 
-<!-- Group Chat Section -->
-<div class="group-section">
-  <h2>Group Chats</h2>
+    <!-- Groups Panel -->
+    <div id="groupsPanel" class="tab-panel" hidden>
+      <div class="pill-composer-wrap">
+        <div class="pill-input-bar">
+          <input
+            id="newGroupName"
+            class="pill-input"
+            placeholder="Enter new group name..."
+            maxlength="64"
+          />
+          <button id="createGroupBtn" type="button" class="pill-action">Create</button>
+        </div>
+      </div>
 
-  <div class="newchat">
-    <input
-      id="newGroupName"
-      class="input"
-      placeholder="Enter new group name"
-      maxlength="64"
-    />
-    <button id="createGroupBtn" class="primary">
-      Create Group
-    </button>
-  </div>
+      <ul id="groups" class="conv-list"></ul>
 
-  <ul id="groups"></ul>
+      <div class="group-member-add-wrap">
+        <div class="pill-input-bar">
+          <input
+            id="groupMember"
+            class="pill-input"
+            placeholder="Add member to selected group..."
+            maxlength="64"
+          />
+          <button id="addMemberBtn" type="button" class="pill-action">Add</button>
+        </div>
+        <div id="groupError" class="error-text" role="alert"></div>
+      </div>
+    </div>
 
-  <div class="newchat">
-    <input
-      id="groupMember"
-      class="input"
-      placeholder="Username to add"
-      maxlength="64"
-    />
-    <button id="addMemberBtn" class="primary">
-      Add Member
-    </button>
-  </div>
-
-  <div id="groupError" class="error-text"></div>
-</div>
-
-    <div class="settings">
-      <label for="protoSelect">Protocol:</label>
-      <select id="protoSelect">
+    <footer class="inbox-footer">
+      <div class="proto-pill-group" id="inboxProtoGroup" role="radiogroup" aria-label="Wire protocol">
+        <button type="button" class="proto-pill active" data-proto="json">JSON</button>
+        <span class="proto-dot">&middot;</span>
+        <button type="button" class="proto-pill" data-proto="pipe">Pipe</button>
+        <span class="proto-dot">&middot;</span>
+        <button type="button" class="proto-pill" data-proto="binary">Binary</button>
+      </div>
+      <select id="protoSelect" class="sr-only" aria-label="Protocol">
         <option value="json">JSON</option>
         <option value="pipe">Pipe</option>
         <option value="binary">Binary</option>
       </select>
-      <span id="rtt" style="margin-left:auto;color:var(--muted)"></span>
+      <div class="rtt-pill">
+        <span id="rttDot" class="status-dot online" aria-hidden="true"></span>
+        <span id="rtt">&mdash;</span>
+      </div>
+    </footer>
+  </section>
+
+  <!-- Screen 3: Active Conversation -->
+  <section id="chat" class="screen">
+    <header class="chat-header">
+      <button id="backBtn" type="button" class="icon-btn back-btn" aria-label="Back">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M15 6l-6 6 6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </button>
+      <div class="chat-title-block">
+        <h1 id="peerName">peer</h1>
+        <small id="peerState"></small>
+      </div>
+      <span id="chatProtoBadge" class="chat-proto-badge">
+        <span id="chatStatusDot" class="status-dot offline" aria-hidden="true"></span>
+        <span id="chatProtoLabel">JSON</span>
+      </span>
+      <span id="status2" class="status-dot offline sr-only"><span id="statusText2">Offline</span></span>
+    </header>
+
+    <div id="groupMembersPanel" hidden></div>
+    <div id="banner" class="banner">Offline &mdash; messages will be sent when you reconnect</div>
+
+    <div id="messages"></div>
+
+    <div class="composer">
+      <textarea id="msgInput" class="composer-input" rows="1" placeholder="Write a message..." autocomplete="off" maxlength="2000"></textarea>
+      <button id="sendBtn" type="button" class="send-btn" aria-label="Send">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M20.5 3.8L3.7 10.6c-.7.3-.6 1.3.1 1.5l6.5 2.1 2.1 6.5c.2.7 1.2.8 1.5.1l6.8-16.8c.2-.6-.4-1.2-1-.9Z" fill="currentColor" />
+        </svg>
+      </button>
     </div>
   </section>
 
-  <!-- Screen 3: one conversation -->
-  <section id="chat" class="screen">
-    <div class="bar">
-      <button id="backBtn" class="icon-btn" aria-label="Back">&#x2190;</button>
-      <h1 id="peerName">peer<small id="peerState"></small></h1>
-      <span id="status2" class="status offline"><span class="dot"></span><span id="statusText2">Offline</span></span>
-    </div>
-        <div id="groupMembersPanel" hidden></div>
-    <div id="banner" class="banner">Offline - messages will be sent when you reconnect</div>
-    <div id="messages"></div>
-    <div class="composer">
-      <textarea id="msgInput" class="input" rows="1" placeholder="Message" autocomplete="off" maxlength="2000"></textarea>
-      <button id="sendBtn" class="send" aria-label="Send">&#x27A4;</button>
-    </div>
-  </section>
 </div>
-<div id="toast"></div>
+<div id="toast" role="status" aria-live="polite"></div>
 
 <script src="/protocol-client.js"></script>
 <script src="/chat.js"></script>

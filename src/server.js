@@ -6,6 +6,7 @@ const { URL } = require('url');
 const { WebSocketServer } = require('ws');
 const { MetricsTracker } = require('./metrics');
 const { ConnectionRegistry } = require('./registry');
+const { db } = require('./database');
 const {
   registerUser,
   loginUser,
@@ -58,6 +59,16 @@ function getLocalLanAddresses() {
     }
   }
   return addresses;
+}
+
+function resolveCanonicalUsername(username) {
+  if (typeof username !== 'string' || !username.trim()) return username;
+  try {
+    const row = db.prepare('SELECT username FROM users WHERE username = ?').get(username.trim());
+    return row ? row.username : username.trim();
+  } catch (_) {
+    return username.trim();
+  }
 }
 
 function createChatServer() {
@@ -586,10 +597,11 @@ if (envelope.type === 'create_group') {
         
 if (envelope.type === 'add_group_member') {
   try {
+    const targetUser = resolveCanonicalUsername(envelope.to);
     addGroupMember(
       envelope.room,
       currentUser,
-      envelope.to
+      targetUser
     );
 
     sendFrameToSocket(
@@ -601,7 +613,7 @@ if (envelope.type === 'add_group_member') {
         body: JSON.stringify({
           action: 'member_added',
           room: envelope.room,
-          username: envelope.to
+          username: targetUser
         }),
         meta: {
           action: 'member_added',
@@ -624,14 +636,15 @@ if (envelope.type === 'add_group_member') {
         // 2b. REMOVE GROUP MEMBER
 if (envelope.type === 'remove_group_member') {
   try {
+    const targetUser = resolveCanonicalUsername(envelope.to);
     const removed = removeGroupMember(
       envelope.room,
       currentUser,
-      envelope.to
+      targetUser
     );
 
     if (!removed) {
-      throw new Error(`User "${envelope.to}" is not a member of this group`);
+      throw new Error(`User "${targetUser}" is not a member of this group`);
     }
 
     sendFrameToSocket(
@@ -643,12 +656,12 @@ if (envelope.type === 'remove_group_member') {
         body: JSON.stringify({
           action: 'member_removed',
           room: envelope.room,
-          username: envelope.to
+          username: targetUser
         }),
         meta: {
           action: 'member_removed',
           room: envelope.room,
-          username: envelope.to
+          username: targetUser
         }
       }),
       currentProto
@@ -656,7 +669,7 @@ if (envelope.type === 'remove_group_member') {
 
     // Update all remaining group members and notify the removed user.
     broadcastGroupUpdates(envelope.room, currentUser);
-    sendGroupListToUser(envelope.to);
+    sendGroupListToUser(targetUser);
 
   } catch (error) {
     sendFeatureError(error, 'ERR_REMOVE_GROUP_MEMBER');
@@ -912,10 +925,12 @@ if (envelope.type === 'remove_group_member') {
         }
      
 if (envelope.type === 'msg' && envelope.to) {
+  const canonicalRecipient = resolveCanonicalUsername(envelope.to);
   const outgoing = buildEnvelope(
     {
       ...envelope,
       from: currentUser,
+      to: canonicalRecipient,
       seq: registry.nextSequence()
     },
     currentUser
@@ -945,7 +960,7 @@ if (envelope.type === 'msg' && envelope.to) {
 
  if (stored.duplicate) {
   // Record the duplicate in the existing server metrics.
-  deduplicator.checkAndRecord(outgoing.id, envelope.to);
+  deduplicator.checkAndRecord(outgoing.id, canonicalRecipient);
 
   result = {
     delivered: false,
@@ -954,11 +969,11 @@ if (envelope.type === 'msg' && envelope.to) {
   };
 
   } else {
-    result = sendFrameToUser(envelope.to, outgoing);
+    result = sendFrameToUser(canonicalRecipient, outgoing);
 
     // Update the database if the recipient is online.
     if (result.delivered) {
-      markMessageDelivered(outgoing.id, envelope.to);
+      markMessageDelivered(outgoing.id, canonicalRecipient);
     }
   }
 
