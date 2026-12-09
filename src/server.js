@@ -15,6 +15,7 @@ const {
   savePrivateMessage,
   saveGroupMessage,
   getPrivateHistory,
+  getAllPrivateHistory,
   getGroupHistory,
   getPendingDeliveries,
   markMessageDelivered
@@ -22,6 +23,7 @@ const {
 const {
   createGroup,
   addGroupMember,
+  removeGroupMember,
   isGroupMember,
   getGroupMembers,
   getUserGroups
@@ -72,7 +74,7 @@ function createChatServer() {
     try {
       socket.send(frame, (err) => {
         if (!err) {
-          metrics.recordTraffic(byteLength, envelope.type === 'msg');
+          metrics.recordTraffic(byteLength, envelope.type === 'msg' || envelope.type === 'group_msg');
           protocolTelemetry.recordOutbound(protocol, byteLength, encodeMs);
         }
       });
@@ -272,7 +274,12 @@ function flushPendingForUser(userId, socket) {
       return;
     }
 
-    const relativePath = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
+    const relativePath =
+      urlPath === '/'
+        ? 'index.html'
+        : urlPath === '/dashboard'
+          ? 'dashboard.html'
+          : urlPath.replace(/^\/+/, '');
     const safePath = path.normalize(path.join(PUBLIC_DIR, relativePath));
     if (!safePath.startsWith(PUBLIC_DIR)) {
       res.writeHead(403);
@@ -614,6 +621,50 @@ if (envelope.type === 'add_group_member') {
   return;
 }
 
+        // 2b. REMOVE GROUP MEMBER
+if (envelope.type === 'remove_group_member') {
+  try {
+    const removed = removeGroupMember(
+      envelope.room,
+      currentUser,
+      envelope.to
+    );
+
+    if (!removed) {
+      throw new Error(`User "${envelope.to}" is not a member of this group`);
+    }
+
+    sendFrameToSocket(
+      socket,
+      buildEnvelope({
+        type: 'ack',
+        from: 'server',
+        to: currentUser,
+        body: JSON.stringify({
+          action: 'member_removed',
+          room: envelope.room,
+          username: envelope.to
+        }),
+        meta: {
+          action: 'member_removed',
+          room: envelope.room,
+          username: envelope.to
+        }
+      }),
+      currentProto
+    );
+
+    // Update all remaining group members and notify the removed user.
+    broadcastGroupUpdates(envelope.room, currentUser);
+    sendGroupListToUser(envelope.to);
+
+  } catch (error) {
+    sendFeatureError(error, 'ERR_REMOVE_GROUP_MEMBER');
+  }
+
+  return;
+}
+
 
         // 3. LIST USER GROUPS
         if (envelope.type === 'list_groups') {
@@ -827,6 +878,10 @@ if (envelope.type === 'add_group_member') {
               );
 
               scope = 'private';
+            } else if (envelope.meta?.scope === 'all_private') {
+              // Full private inbox history for cross-device login sync.
+              messages = getAllPrivateHistory(currentUser, limit);
+              scope = 'all_private';
             } else {
               throw new Error(
                 'History request requires a peer or group ID'
@@ -1028,6 +1083,7 @@ if (require.main === module) {
     const ips = getLocalLanAddresses();
     console.log(`Server running on port ${DEFAULT_PORT}`);
     console.log(`Local URL: http://localhost:${DEFAULT_PORT}`);
+    console.log(`Metrics Dashboard: http://localhost:${DEFAULT_PORT}/dashboard`);
     for (const ip of ips) {
       console.log(`LAN URL: http://${ip}:${DEFAULT_PORT}`);
     }

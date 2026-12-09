@@ -374,6 +374,7 @@ case 'auth_ok': {
 
   resendPending();
   requestGroups();
+  requestAllPrivateHistory();
 renderGroups();
 
 
@@ -429,7 +430,36 @@ if (info.action === 'member_added') {
   $('groupMember').value = '';
   $('groupError').textContent = '';
   toast('Member added successfully!');
+  if (activeGroupId && activeGroupId === info.room && conn === 'online') {
+    sendEnvelope(Proto.buildEnvelope({
+      type: 'join_room',
+      from: me,
+      room: activeGroupId,
+      body: activeGroupId
+    }));
+  }
+}
 
+if (info.action === 'member_removed') {
+  $('groupError').textContent = '';
+  toast(info.username ? `Removed ${info.username} from group` : 'Member removed successfully!');
+  if (info.room && state.groupChats?.[info.room]?.members) {
+    state.groupChats[info.room].members = state.groupChats[info.room].members.filter(
+      m => m.username !== info.username
+    );
+    saveState();
+    if (activeGroupId === info.room) {
+      renderGroupMembers();
+    }
+  }
+  if (activeGroupId && activeGroupId === info.room && conn === 'online') {
+    sendEnvelope(Proto.buildEnvelope({
+      type: 'join_room',
+      from: me,
+      room: activeGroupId,
+      body: activeGroupId
+    }));
+  }
 }
 // Update the status of an outgoing group message.
 if (info.room && state.groupChats?.[info.room]) {
@@ -459,7 +489,13 @@ if (info.room && state.groupChats?.[info.room]) {
         break;
       }
 case 'history_res':
-  receiveGroupHistory(envelope);
+  if (envelope.meta?.scope === 'private') {
+    receivePrivateHistory(envelope);
+  } else if (envelope.meta?.scope === 'all_private') {
+    receiveAllPrivateHistory(envelope);
+  } else {
+    receiveGroupHistory(envelope);
+  }
   break;
      case 'room_list': {
   let data;
@@ -473,8 +509,29 @@ case 'history_res':
   // Normal group list
   if (Array.isArray(data)) {
     state.groups = data;
+    if (selectedGroupId && !state.groups.some(g => (g.group_id || g.groupId) === selectedGroupId)) {
+      selectedGroupId = null;
+    }
     saveState();
     renderGroups();
+
+    if (activeGroupId) {
+      const stillMember = state.groups.some(g => (g.group_id || g.groupId) === activeGroupId);
+      if (!stillMember) {
+        toast('You were removed from this group.');
+        closeChat();
+      } else {
+        renderPeerHeader();
+        if (envelope.meta?.action === 'groups_updated' && conn === 'online') {
+          sendEnvelope(Proto.buildEnvelope({
+            type: 'join_room',
+            from: me,
+            room: activeGroupId,
+            body: activeGroupId
+          }));
+        }
+      }
+    }
   }
 
   // Group details received after joining a group
@@ -666,6 +723,138 @@ function receiveGroupHistory(env) {
   }
 }
 
+function receivePrivateHistory(env) {
+  const peer = env.meta?.peer;
+  if (!peer) return;
+
+  let history;
+  try {
+    history = JSON.parse(env.body || '[]');
+  } catch (error) {
+    console.error('Could not read private history:', error);
+    return;
+  }
+  if (!Array.isArray(history)) return;
+
+  const contact = ensureContact(peer);
+  const messagesById = new Map();
+  for (const m of contact.msgs) {
+    if (m.id) messagesById.set(m.id, m);
+  }
+
+  for (const m of history) {
+    if (!m.id) continue;
+    const existing = messagesById.get(m.id);
+    const sender = m.from || existing?.from;
+    messagesById.set(m.id, {
+      ...existing,
+      id: m.id,
+      dir: sender === me ? 'out' : 'in',
+      from: sender,
+      to: m.to || existing?.to || (sender === me ? peer : me),
+      body: m.body ?? existing?.body ?? '',
+      ts: m.ts || existing?.ts || Date.now(),
+      seq: m.seq ?? existing?.seq,
+      status:
+        existing?.status === 'delivered'
+          ? 'delivered'
+          : (sender === me ? (existing?.status || 'sent') : 'delivered')
+    });
+  }
+
+  contact.msgs = Array.from(messagesById.values());
+  contact.msgs.sort((a, b) => {
+    const diff = Number(a.ts) - Number(b.ts);
+    if (diff !== 0) return diff;
+    return (Number(a.seq) || 0) - (Number(b.seq) || 0);
+  });
+
+  trim(contact);
+  saveState();
+  renderContacts();
+  if (activePeer === peer) {
+    renderMessages();
+  }
+}
+
+function requestPrivateHistory(peer) {
+  return sendEnvelope(Proto.buildEnvelope({
+    type: 'history_req',
+    from: me,
+    to: peer,
+    body: '',
+    meta: { limit: 100 }
+  }));
+}
+
+function requestAllPrivateHistory() {
+  return sendEnvelope(Proto.buildEnvelope({
+    type: 'history_req',
+    from: me,
+    body: '',
+    meta: { scope: 'all_private', limit: 500 }
+  }));
+}
+
+function receiveAllPrivateHistory(env) {
+  let history;
+  try {
+    history = JSON.parse(env.body || '[]');
+  } catch (error) {
+    console.error('Could not read inbox history:', error);
+    return;
+  }
+  if (!Array.isArray(history) || !history.length) return;
+
+  const byPeer = new Map();
+  for (const m of history) {
+    if (!m.id || !m.from || !m.to) continue;
+    const peer = m.from === me ? m.to : m.from;
+    if (!peer || peer === me) continue;
+    if (!byPeer.has(peer)) byPeer.set(peer, []);
+    byPeer.get(peer).push(m);
+  }
+
+  for (const [peer, msgs] of byPeer.entries()) {
+    const contact = ensureContact(peer);
+    const messagesById = new Map();
+    for (const existing of contact.msgs) {
+      if (existing.id) messagesById.set(existing.id, existing);
+    }
+    for (const m of msgs) {
+      const existing = messagesById.get(m.id);
+      const sender = m.from || existing?.from;
+      messagesById.set(m.id, {
+        ...existing,
+        id: m.id,
+        dir: sender === me ? 'out' : 'in',
+        from: sender,
+        to: m.to || existing?.to,
+        body: m.body ?? existing?.body ?? '',
+        ts: m.ts || existing?.ts || Date.now(),
+        seq: m.seq ?? existing?.seq,
+        status:
+          existing?.status === 'delivered'
+            ? 'delivered'
+            : (sender === me ? (existing?.status || 'sent') : 'delivered')
+      });
+    }
+    contact.msgs = Array.from(messagesById.values());
+    contact.msgs.sort((a, b) => {
+      const diff = Number(a.ts) - Number(b.ts);
+      if (diff !== 0) return diff;
+      return (Number(a.seq) || 0) - (Number(b.seq) || 0);
+    });
+    trim(contact);
+  }
+
+  saveState();
+  renderContacts();
+  if (activePeer) {
+    renderMessages();
+  }
+}
+
 
 
   function receiveMessage(env) {
@@ -772,11 +961,7 @@ function renderGroups() {
 
     li.append(topRow, details);
 
-    li.style.padding = '14px';
-    li.style.cursor = 'pointer';
-    li.style.borderBottom = '1px solid #ddd';
-    li.style.background =
-      selectedGroupId === groupId ? '#e0f2f1' : 'white';
+    li.classList.toggle('selected', selectedGroupId === groupId);
 
     li.onclick = () => {
       openGroup(group);
@@ -845,6 +1030,31 @@ function addMemberToSelectedGroup() {
 
   if (!sent) {
     $('groupError').textContent = 'Not connected to the server.';
+  }
+}
+
+// Remove a member from a group (admin only).
+function removeMemberFromGroup(groupId, username) {
+  if (!groupId || !SAFE_ID.test(username)) {
+    toast('Invalid group or username.');
+    return;
+  }
+
+  if (conn !== 'online') {
+    toast('Not connected to the server.');
+    return;
+  }
+
+  const sent = sendEnvelope(Proto.buildEnvelope({
+    type: 'remove_group_member',
+    from: me,
+    to: username,
+    room: groupId,
+    body: ''
+  }));
+
+  if (!sent) {
+    toast('Could not send remove request.');
   }
 }
 
@@ -977,9 +1187,13 @@ function renderMessages() {
     $('peerName').textContent = peer;
     const small = document.createElement('small'); small.id = 'peerState'; $('peerName').appendChild(small);
     show('chat');
+    renderGroupMembers();
     renderPeerHeader(); setConn(conn);
     renderMessages();
     $('messages').scrollTop = $('messages').scrollHeight;
+    if (conn === 'online') {
+      requestPrivateHistory(peer);
+    }
   }
 function renderGroupMembers() {
   const panel = $('groupMembersPanel');
@@ -1005,6 +1219,10 @@ function renderGroupMembers() {
   const memberList = document.createElement('div');
   memberList.className = 'group-member-list';
 
+  const isAdmin = members.some(m => m.username === me && m.role === 'admin');
+  const groupSummary = state.groups.find(g => (g.group_id || g.groupId) === activeGroupId);
+  const creator = chat.info?.created_by || groupSummary?.created_by;
+
   members.forEach(member => {
     const item = document.createElement('span');
     item.className = 'group-member';
@@ -1017,6 +1235,18 @@ function renderGroupMembers() {
 
     item.appendChild(username);
     item.appendChild(role);
+
+    if (isAdmin && member.username && member.username !== me && member.username !== creator) {
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'remove-member-btn';
+      removeBtn.textContent = '\u00D7';
+      removeBtn.title = `Remove ${member.username}`;
+      removeBtn.setAttribute('aria-label', `Remove ${member.username}`);
+      removeBtn.onclick = () => removeMemberFromGroup(activeGroupId, member.username);
+      item.appendChild(removeBtn);
+    }
+
     memberList.appendChild(item);
   });
 
@@ -1080,53 +1310,6 @@ function requestGroupHistory(groupId) {
       limit: 100
     }
   }));
-}
-
-
-
-function openGroup(group) {
-  const groupId = group.group_id || group.groupId;
-
-  if (!groupId) {
-    toast('Invalid group');
-    return;
-  }
-
-  selectedGroupId = groupId;
-  activeGroupId = groupId;
-  activePeer = null;
-
-  const chat = ensureGroupChat(groupId);
-  chat.unread = 0;
-
-  saveState();
-
-  const groupName =
-    group.group_name || group.groupName || 'Group Chat';
-
-  $('peerName').textContent = groupName;
-
-  const small = document.createElement('small');
-  small.id = 'peerState';
-  small.textContent =
-    `${group.member_count ?? group.members?.length ?? 1} members`;
-
-  $('peerName').appendChild(small);
-
-  show('chat');
-
-  setConn(conn);
-  renderMessages();
-
-  // Ask the server to verify group membership.
-  if (conn === 'online') {
-    sendEnvelope(Proto.buildEnvelope({
-      type: 'join_room',
-      from: me,
-      room: groupId,
-      body: groupId
-    }));
-  }
 }
 
  function closeChat() {

@@ -9,7 +9,7 @@ const dataDirectory = path.join(__dirname, '..', 'data');
 fs.mkdirSync(dataDirectory, { recursive: true });
 
 // Database file location.
-const DB_PATH = path.join(dataDirectory, 'chat.sqlite');
+const DB_PATH = process.env.DB_PATH || path.join(dataDirectory, 'chat.sqlite');
 
 // Open or create the SQLite database.
 const db = new Database(DB_PATH);

@@ -576,6 +576,14 @@ test('Group management commands: JSON, Pipe and Binary compatibility', () => {
     }),
 
     buildEnvelope({
+      type: 'remove_group_member',
+      from: 'phone1',
+      to: 'phone2',
+      room: 'group123',
+      body: ''
+    }),
+
+    buildEnvelope({
       type: 'list_groups',
       from: 'phone1',
       body: ''
@@ -621,6 +629,15 @@ test('Group management commands: JSON, Pipe and Binary compatibility', () => {
   });
 
   assert.equal(validateEnvelope(invalidMember).valid, false);
+
+  // Removing a member without a group ID or target username must be rejected.
+  const invalidRemove = buildEnvelope({
+    type: 'remove_group_member',
+    from: 'phone1',
+    body: ''
+  });
+
+  assert.equal(validateEnvelope(invalidRemove).valid, false);
 
   console.log('PASS: Group commands work across all three protocols');
   console.log('PASS: Invalid group commands rejected');

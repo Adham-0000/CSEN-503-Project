@@ -129,3 +129,41 @@
   opacity: 0.7;
   text-transform: capitalize;
 }
+
+.remove-member-btn {
+  border: 0;
+  background: transparent;
+  color: var(--danger);
+  font-size: 16px;
+  line-height: 1;
+  padding: 0 3px;
+  border-radius: 50%;
+  font-weight: 700;
+}
+
+#groups {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.group-section h2 {
+  margin: 12px 14px 8px;
+  font-size: 16px;
+}
+
+#groups .group-row {
+  padding: 14px;
+  cursor: pointer;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+
+#groups .group-row.selected {
+  background: var(--mine);
+}
+
+.remove-member-btn:hover {
+  background: rgba(220, 38, 38, 0.14);
+}

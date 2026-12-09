@@ -211,6 +211,25 @@ function validateEnvelope(envelope, options = {}) {
     }
   }
 
+  // Validate removing a member from a group.
+  if (envelope.type === 'remove_group_member') {
+    if (!envelope.room) {
+      errors.push({
+        field: 'room',
+        code: 'ERR_MISSING_ROOM',
+        message: 'Removing a member requires a group ID'
+      });
+    }
+
+    if (!envelope.to) {
+      errors.push({
+        field: 'to',
+        code: 'ERR_MISSING_MEMBER',
+        message: 'Removing a member requires a username in the to field'
+      });
+    }
+  }
+
   // Listing groups requires no additional fields.
   // The authenticated sender identifies whose groups to retrieve.
 

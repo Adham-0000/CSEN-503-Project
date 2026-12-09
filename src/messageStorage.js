@@ -237,6 +237,26 @@ function getPrivateHistory(username, peer, limit = 100) {
   return rows.map(rowToEnvelope);
 }
 
+// Retrieve all private messages involving a user (for cross-device inbox sync).
+function getAllPrivateHistory(username, limit = 500) {
+  const safeLimit = validateLimit(limit);
+
+  const rows = db.prepare(`
+    SELECT *
+    FROM (
+      SELECT *
+      FROM messages
+      WHERE kind = 'private'
+        AND (sender = ? OR recipient = ?)
+      ORDER BY created_at DESC, seq DESC, message_id DESC
+      LIMIT ?
+    )
+    ORDER BY created_at ASC, seq ASC, message_id ASC
+  `).all(username, username, safeLimit);
+
+  return rows.map(rowToEnvelope);
+}
+
 // Retrieve group history.
 // Only actual group members can access it.
 function getGroupHistory(groupId, username, limit = 100) {
@@ -298,6 +318,7 @@ module.exports = {
   savePrivateMessage,
   saveGroupMessage,
   getPrivateHistory,
+  getAllPrivateHistory,
   getGroupHistory,
   getPendingDeliveries,
   markMessageDelivered

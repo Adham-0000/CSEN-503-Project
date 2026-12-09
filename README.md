@@ -18,7 +18,7 @@ npm start
 ### Tests & Benchmarks
 
 ```bash
-npm test        # Runs 13 unit + end-to-end WebSocket tests
+npm test        # Runs 18 unit + end-to-end WebSocket tests
 npm run bench   # Prints a 3-way JSON vs Pipe vs Binary benchmark table
 ```
 
@@ -28,8 +28,9 @@ npm run bench   # Prints a 3-way JSON vs Pipe vs Binary benchmark table
 
 | Endpoint | Description |
 | --- | --- |
-| `GET /` | Real-time Chat & 3-Protocol Network Lab UI |
-| `GET /metrics` | Live server connection counts, messages routed, and byte/message rates |
+| `GET /` | Real-time Chat & Group Messaging Mobile Web UI |
+| `GET /dashboard` | Live auto-updating Server Metrics & 3-Protocol Telemetry Dashboard |
+| `GET /metrics` | Live server connection counts, messages routed, and byte/message rates (JSON) |
 | `GET /protocol/stats` | Per-protocol frame counts, byte averages, switches, dedup stats, and validation errors |
 | `GET /protocol/compare?body=...&iterations=500` | Side-by-side JSON vs Pipe vs Binary payload size, timings, and round-trip parity check |
 

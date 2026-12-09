@@ -23,7 +23,9 @@
     auth: 0x01, register: 0x02, auth_ok: 0x03, msg: 0x04, group_msg: 0x05,
     join_room: 0x06, leave_room: 0x07, room_list: 0x08, history_req: 0x09,
     history_res: 0x0a, ack: 0x0b, presence: 0x0c, set_protocol: 0x0d,
-    protocol_ack: 0x0e, ping: 0x0f, pong: 0x10, sync: 0x11, error: 0x12
+    protocol_ack: 0x0e, ping: 0x0f, pong: 0x10, sync: 0x11, error: 0x12,
+    create_group: 0x13, add_group_member: 0x14, list_groups: 0x15,
+    remove_group_member: 0x16
   };
   const OPCODE_TO_TYPE = Object.fromEntries(
     Object.entries(TYPE_TO_OPCODE).map(([k, v]) => [v, k])

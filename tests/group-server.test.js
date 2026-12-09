@@ -334,6 +334,79 @@ test('Live group server: creation, membership, messaging, history and offline de
 
     console.log('PASS: Offline group message recovered after reconnect');
 
+    // 14. Non-admin cannot remove a member.
+    send(c2, buildEnvelope({
+      type: 'remove_group_member',
+      from: bob,
+      to: carol,
+      room: groupId,
+      body: ''
+    }));
+
+    const nonAdminErr = await c2.nextMessage(
+      m => m.envelope.type === 'error'
+        && m.envelope.meta?.code === 'ERR_REMOVE_GROUP_MEMBER'
+    );
+    assert.match(nonAdminErr.envelope.body, /Only group admins/i);
+
+    console.log('PASS: Non-admin member removal rejected');
+
+    // 15. Admin cannot remove the group creator.
+    send(c1, buildEnvelope({
+      type: 'remove_group_member',
+      from: alice,
+      to: alice,
+      room: groupId,
+      body: ''
+    }));
+
+    const creatorErr = await c1.nextMessage(
+      m => m.envelope.type === 'error'
+        && m.envelope.meta?.code === 'ERR_REMOVE_GROUP_MEMBER'
+    );
+    assert.match(creatorErr.envelope.body, /creator cannot be removed/i);
+
+    console.log('PASS: Creator removal rejected');
+
+    // 16. Admin removes Carol; Carol's group list updates and she can no longer send to the group.
+    send(c1, buildEnvelope({
+      type: 'remove_group_member',
+      from: alice,
+      to: carol,
+      room: groupId,
+      body: ''
+    }));
+
+    const removedAck = await c1.nextMessage(
+      m => m.envelope.type === 'ack'
+        && m.envelope.meta?.action === 'member_removed'
+        && m.envelope.meta?.room === groupId
+    );
+    assert.equal(removedAck.envelope.meta.username, carol);
+
+    const carolUpdatedList = await c3Again.nextMessage(
+      m => m.envelope.type === 'room_list'
+        && m.envelope.meta?.action === 'groups_updated'
+        && Array.isArray(JSON.parse(m.envelope.body))
+        && !JSON.parse(m.envelope.body).some(g => g.group_id === groupId)
+    );
+    assert.ok(carolUpdatedList);
+
+    send(c3Again, buildEnvelope({
+      type: 'group_msg',
+      from: carol,
+      room: groupId,
+      body: 'Should be blocked'
+    }));
+
+    const removedSendErr = await c3Again.nextMessage(
+      m => m.envelope.type === 'error'
+        && m.envelope.meta?.code === 'ERR_GROUP_MESSAGE'
+    );
+    assert.match(removedSendErr.envelope.body, /not a member/i);
+
+    console.log('PASS: Admin removed member and revoked group access');
+
     console.log('\nALL LIVE GROUP SERVER TESTS PASSED!');
 
   } finally {
