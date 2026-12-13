@@ -7,6 +7,7 @@ A real-time WebSocket messaging system built with **Node.js** and **`ws`** for l
 ## Quick Start
 
 ```bash
+npm install better-sqlite3
 npm install
 npm start
 ```
