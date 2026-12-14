@@ -46,7 +46,7 @@ const {
 
 const DEFAULT_PORT = Number(process.env.PORT) || 4000;
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
-const HEARTBEAT_INTERVAL_MS = 10000;
+const HEARTBEAT_INTERVAL_MS = 4000;
 
 function getLocalLanAddresses() {
   const interfaces = os.networkInterfaces();
